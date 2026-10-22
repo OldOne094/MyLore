@@ -6,7 +6,7 @@
    thread is progress-gated: a member's note stays out of the DOM while they are
    further along than you are. */
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, RefreshCw, Users } from "lucide-react";
@@ -78,6 +78,15 @@ export function GroupDetailPage() {
   const createInvite = useCreateInvite();
   const copy = useCopyGroupWork(groupId);
 
+  /* The works × members matrix is O(works × members); building it per render
+     made every keystroke in the note box (and every dialog toggle) re-walk the
+     whole shelf. Memoized on the query data — MISSION-164. It sits above the
+     early returns below so hook order is stable while loading. */
+  const works = useMemo(
+    () => (groupQuery.data ? buildAlignment(shelfQuery.data ?? [], groupQuery.data.members) : []),
+    [groupQuery.data, shelfQuery.data],
+  );
+
   const [taskId, setTaskId] = useState<string | null>(null);
   const task = useGroupSyncTask(taskId, groupId);
 
@@ -116,7 +125,6 @@ export function GroupDetailPage() {
   const p2p = isP2pBuild(keyStatus);
   const isOwner = group.owner_id === me;
   const relays = relaysQuery.data?.relays ?? [];
-  const works = buildAlignment(shelfQuery.data ?? [], group.members);
   const selected = works.find((work) => work.work_key === selectedWork) ?? null;
   /** The library title this work was copied into, when it has been. The copy
       belongs to this install, so any member's row answers for the whole work. */

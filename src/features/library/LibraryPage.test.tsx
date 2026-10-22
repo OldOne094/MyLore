@@ -212,6 +212,32 @@ describe("LibraryPage", () => {
     expect(rendered).toBeLessThan(300);
   });
 
+  it("fetches the listing once for a large library, not per render (MISSION-164)", async () => {
+    const many = Array.from({ length: 500 }, (_, index) => ({
+      id: `m-${index}`,
+      content_type: "manga",
+      title: `Title ${index}`,
+      pub_status: "ongoing",
+      release_year: 2020,
+      cover_asset_id: null,
+      updated_at: "2026-01-01T00:00:00Z",
+      favorite: false,
+      progress: NO_PROGRESS,
+    }));
+    mockLibrary(many);
+    renderPage();
+    expect(await screen.findByText("Title 0")).toBeInTheDocument();
+
+    const listCalls = () =>
+      vi.mocked(invoke).mock.calls.filter(([command]) => command === "media_list").length;
+    // One fetch for the whole library; a big N must not multiply IPC calls.
+    expect(listCalls()).toBe(1);
+
+    // A purely local re-render (view density) must not refetch the listing.
+    await userEvent.click(screen.getByRole("button", { name: "List view" }));
+    expect(listCalls()).toBe(1);
+  });
+
   it("filters the library by content type through media_list", async () => {
     mockLibrary(TITLES);
     renderPage();

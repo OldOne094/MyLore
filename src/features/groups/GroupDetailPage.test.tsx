@@ -10,10 +10,16 @@ import i18n from "@/i18n";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn(), open: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(), emit: vi.fn() }));
+// Spy on the matrix builder so a re-render (typing) cannot silently re-walk the
+// whole shelf (MISSION-164); everything else stays the real implementation.
+vi.mock("@/features/groups/alignment", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/features/groups/alignment")>();
+  return { ...actual, buildAlignment: vi.fn(actual.buildAlignment) };
+});
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { encodeNoteId } from "@/features/groups/alignment";
+import { buildAlignment, encodeNoteId } from "@/features/groups/alignment";
 import { GroupDetailPage } from "./GroupDetailPage";
 
 const MEMBERS = [
@@ -123,6 +129,7 @@ function renderPage() {
 afterEach(async () => {
   vi.mocked(invoke).mockReset();
   vi.mocked(listen).mockReset();
+  vi.mocked(buildAlignment).mockClear();
   await i18n.changeLanguage("en");
 });
 
@@ -312,5 +319,19 @@ describe("GroupDetailPage", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Sync now" }));
 
     expect(await screen.findAllByText("Queued — no relay reachable")).not.toHaveLength(0);
+  });
+
+  it("builds the works matrix once, not on every keystroke (MISSION-164)", async () => {
+    mockWorld();
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Berserk" }));
+    const before = vi.mocked(buildAlignment).mock.calls.length;
+
+    // Typing re-renders the page (the note box is local state); the O(works ×
+    // members) matrix must not be rebuilt each time.
+    await userEvent.type(await screen.findByLabelText("Your note"), "typing rebuilds nothing");
+
+    expect(vi.mocked(buildAlignment).mock.calls.length).toBe(before);
   });
 });
