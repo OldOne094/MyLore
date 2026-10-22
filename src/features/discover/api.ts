@@ -6,13 +6,29 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { import_provider, search_external } from "@/api";
 import { queryKeys } from "@/api";
+import { asList } from "@/lib/asList";
+
+/** A provider-search reply is an object of lists; normalise each array here so
+    a wrong-shaped payload cannot reach `.reduce`/`.map` in Discover — the
+    same crash class as MISSION-157. */
+async function fetchExternalSearch(query: string, contentType: string | null) {
+  const value = await search_external({ query: query, contentType: contentType });
+  return {
+    local: asList(value?.local),
+    groups: asList(value?.groups).map((group) => ({
+      ...group,
+      hits: asList(group?.hits),
+    })),
+    failures: asList(value?.failures),
+  };
+}
 
 /** Search providers by query (optionally narrowed to one content type). */
 export function useDiscoverSearchQuery(query: string, contentType: string | null) {
   const trimmed = query.trim();
   return useQuery({
     queryKey: queryKeys.search.external(trimmed, contentType),
-    queryFn: () => search_external({ query: trimmed, contentType: contentType }),
+    queryFn: () => fetchExternalSearch(trimmed, contentType),
     enabled: trimmed.length > 0,
     staleTime: 60_000,
   });

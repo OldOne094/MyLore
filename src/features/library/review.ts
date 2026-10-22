@@ -18,6 +18,7 @@ import {
   type MediaTagView,
 } from "@/api";
 import { queryKeys } from "@/api";
+import { asList } from "@/lib/asList";
 
 /** The full review payload the Review tab submits. */
 export interface SaveReviewInput {
@@ -50,7 +51,7 @@ export function useReviewQuery(mediaId: string, enabled = true) {
 export function useReviewsQuery() {
   return useQuery({
     queryKey: queryKeys.review.list(),
-    queryFn: () => review_list(),
+    queryFn: async () => asList(await review_list()),
   });
 }
 
@@ -110,7 +111,7 @@ export function useDeleteReview() {
 export function useMediaTagsQuery(mediaId: string) {
   return useQuery({
     queryKey: queryKeys.media.tags(mediaId),
-    queryFn: () => media_tags({ mediaId: mediaId }),
+    queryFn: async () => asList(await media_tags({ mediaId: mediaId })),
   });
 }
 

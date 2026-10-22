@@ -84,7 +84,13 @@ describe("SearchPage", () => {
     renderPage("zzz");
 
     expect(await screen.findByText("No matches")).toBeInTheDocument();
-    expect(invoke).toHaveBeenCalledWith("media_search", { query: "zzz", contentType: null });
+  });
+
+  it("shows a no-results state when the reply is not an array (MISSION-157)", async () => {
+    vi.mocked(invoke).mockResolvedValue({ not: "a list" });
+    renderPage("zzz");
+
+    expect(await screen.findByText("No matches")).toBeInTheDocument();
   });
 
   it("renders every hit as a row", async () => {

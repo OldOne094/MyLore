@@ -123,6 +123,17 @@ describe("CollectionsPage", () => {
     expect(screen.getByRole("button", { name: "New collection" })).toBeInTheDocument();
   });
 
+  it("shows the empty state when the listing reply is not an array (MISSION-157)", async () => {
+    vi.mocked(invoke).mockImplementation((command: string) =>
+      command === "media_facets"
+        ? Promise.resolve({ formats: [], genres: [], tags: [], years: [] })
+        : Promise.resolve({ not: "a list" }),
+    );
+    renderPage();
+
+    expect(await screen.findByText("No collections yet")).toBeInTheDocument();
+  });
+
   it("creates a collection from the dialog", async () => {
     mockCollections();
     renderPage();

@@ -126,6 +126,17 @@ describe("BackupsSection", () => {
     expect(await screen.findByText("No backups yet.")).toBeInTheDocument();
   });
 
+  it("shows the empty state when the archive reply is not an array (MISSION-157)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "backup_list") return { not: "a list" };
+      if (cmd === "backup_prefs_get") return PREFS;
+      throw new Error(`unexpected command ${cmd}`);
+    });
+    renderSection();
+
+    expect(await screen.findByText("No backups yet.")).toBeInTheDocument();
+  });
+
   it("lists archives newest first with date and size", async () => {
     renderSection();
 

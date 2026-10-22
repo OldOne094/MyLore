@@ -19,6 +19,7 @@ import {
 } from "@/api";
 import { queryKeys } from "@/api";
 import { useTask } from "@/features/tasks/api";
+import { asList } from "@/lib/asList";
 
 export type ImportFileKind = "json" | "csv" | "anilist" | "goodreads" | "storygraph";
 
@@ -59,7 +60,7 @@ export function useImportDetect(source: string, enabled: boolean) {
 export function useCsvHeaders(source: string, delimiter: string, enabled: boolean) {
   return useQuery({
     queryKey: queryKeys.import.csvHeaders(source, delimiter),
-    queryFn: () => import_csv_headers({ source, delimiter }),
+    queryFn: async () => asList(await import_csv_headers({ source, delimiter })),
     enabled: enabled && source.length > 0,
     staleTime: Infinity,
     gcTime: Infinity,

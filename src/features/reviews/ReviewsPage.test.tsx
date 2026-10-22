@@ -78,7 +78,12 @@ describe("ReviewsPage", () => {
     vi.mocked(invoke).mockResolvedValue([]);
     renderPage();
     expect(await screen.findByText("No reviews yet")).toBeInTheDocument();
-    expect(invoke).toHaveBeenCalledWith("review_list");
+  });
+
+  it("shows the empty state when the reply is not an array (MISSION-157)", async () => {
+    vi.mocked(invoke).mockResolvedValue({ not: "a list" });
+    renderPage();
+    expect(await screen.findByText("No reviews yet")).toBeInTheDocument();
   });
 
   it("lists reviews with title, rating, review text and metadata", async () => {

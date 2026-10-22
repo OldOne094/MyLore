@@ -17,6 +17,7 @@ import { queryKeys } from "@/api";
 import type { BulkDeleteResult, BulkResult } from "@/api";
 import type { LibraryFilters } from "./filters";
 import { toBulkFilter } from "./filters";
+import { asList } from "@/lib/asList";
 
 /** Which media an action touches. Either the explicit selection (`ids`) or,
     when `filter` is set, the whole filtered selection — the backend resolves
@@ -30,7 +31,7 @@ export interface BulkScope {
 export function useCollectionListQuery() {
   return useQuery({
     queryKey: queryKeys.collection.lists(),
-    queryFn: () => collection_list(),
+    queryFn: async () => asList(await collection_list()),
   });
 }
 

@@ -21,12 +21,13 @@ import {
 } from "@/api";
 import { queryKeys } from "@/api";
 import type { SmartFilter } from "@/api";
+import { asList } from "@/lib/asList";
 
 /** Read every collection with member counts (Collections page + picker). */
 export function useCollectionsQuery() {
   return useQuery({
     queryKey: queryKeys.collection.lists(),
-    queryFn: () => collection_list(),
+    queryFn: async () => asList(await collection_list()),
   });
 }
 
@@ -34,7 +35,7 @@ export function useCollectionsQuery() {
 export function useCollectionMembersQuery(collectionId: string) {
   return useQuery({
     queryKey: queryKeys.collection.members(collectionId),
-    queryFn: () => collection_members({ collectionId: collectionId }),
+    queryFn: async () => asList(await collection_members({ collectionId: collectionId })),
   });
 }
 

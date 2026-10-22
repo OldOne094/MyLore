@@ -15,12 +15,13 @@ import {
 } from "@/api";
 import { queryKeys } from "@/api";
 import { useTask } from "@/features/tasks/api";
+import { asList } from "@/lib/asList";
 
 /** Every archive in the backups folder, newest first. */
 export function useBackupList() {
   return useQuery({
     queryKey: queryKeys.backups.list(),
-    queryFn: () => backup_list(),
+    queryFn: async () => asList(await backup_list()),
   });
 }
 

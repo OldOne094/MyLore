@@ -5,6 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { media_delete, trash_list, trash_purge, trash_restore } from "@/api";
 import { queryKeys } from "@/api";
+import { asList } from "@/lib/asList";
 
 /** A trashed item as surfaced by `trash_list`. */
 export interface TrashItem {
@@ -18,7 +19,7 @@ export interface TrashItem {
 export function useTrashListQuery() {
   return useQuery({
     queryKey: queryKeys.trash.list(),
-    queryFn: () => trash_list(),
+    queryFn: async () => asList(await trash_list()),
   });
 }
 

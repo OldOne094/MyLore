@@ -5,6 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { media_search } from "@/api";
 import { queryKeys } from "@/api";
+import { asList } from "@/lib/asList";
 
 /** Search the local library by full-text query (MISSION-043). */
 export function useMediaSearchQuery(query: string, contentType?: string | null) {
@@ -12,7 +13,7 @@ export function useMediaSearchQuery(query: string, contentType?: string | null) 
   const ct = contentType?.trim() || null;
   return useQuery({
     queryKey: queryKeys.search.local(trimmed, ct ?? undefined),
-    queryFn: () => media_search({ query: trimmed, contentType: ct }),
+    queryFn: async () => asList(await media_search({ query: trimmed, contentType: ct })),
     enabled: trimmed.length > 0,
     // Keep the previous results on screen while a new query is in flight so
     // type-ahead doesn't flash empty between keystrokes (MISSION-094).

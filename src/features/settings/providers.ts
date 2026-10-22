@@ -14,6 +14,7 @@ import {
   provider_test_connection,
 } from "@/api";
 import { queryKeys } from "@/api";
+import { asList } from "@/lib/asList";
 
 /** Snapshot of one registered provider for the settings UI. */
 export interface ProviderSettingsRow {
@@ -29,7 +30,7 @@ export interface ProviderSettingsRow {
 export function useProvidersQuery() {
   return useQuery({
     queryKey: queryKeys.settings.providers(),
-    queryFn: providers_list,
+    queryFn: async () => asList(await providers_list()),
     staleTime: 30_000,
   });
 }

@@ -23,6 +23,7 @@ import {
 import { queryKeys } from "@/api";
 import { useToast } from "@/components/ui";
 import type { ContentNode, ProgressSummary } from "@/api";
+import { asList } from "@/lib/asList";
 import { usesCounter, type CounterField } from "./mediaFields";
 import type { AddMediaInput } from "./types";
 
@@ -237,7 +238,7 @@ export function useSetMediaCover(id: string) {
 export function useMediaListQuery(args: MediaListArgs = MEDIA_LIST_DEFAULT_ARGS) {
   return useQuery({
     queryKey: queryKeys.media.list(args),
-    queryFn: () => media_list(args),
+    queryFn: async () => asList(await media_list(args)),
   });
 }
 
@@ -245,7 +246,17 @@ export function useMediaListQuery(args: MediaListArgs = MEDIA_LIST_DEFAULT_ARGS)
 export function useMediaFacetsQuery() {
   return useQuery({
     queryKey: queryKeys.media.facets(),
-    queryFn: () => media_facets(),
+    queryFn: async () => {
+      // A facets reply is an object of lists; normalise each one so a
+      // wrong-shaped payload cannot take the filter panel down (MISSION-157).
+      const value = await media_facets();
+      return {
+        formats: asList(value?.formats),
+        genres: asList(value?.genres),
+        tags: asList(value?.tags),
+        years: asList(value?.years),
+      };
+    },
   });
 }
 
@@ -302,7 +313,7 @@ export function useAssetViews(assetIds: string[]) {
   const ids = useMemo(() => [...new Set(assetIds.filter((id) => id !== ""))].sort(), [assetIds]);
   return useQuery({
     queryKey: queryKeys.media.assets(ids.join("|")),
-    queryFn: () => assets_resolve({ assetIds: ids }),
+    queryFn: async () => asList(await assets_resolve({ assetIds: ids })),
     enabled: ids.length > 0,
   });
 }

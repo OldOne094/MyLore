@@ -57,6 +57,12 @@ describe("TrashPage", () => {
     expect(invoke).toHaveBeenCalledWith("trash_list");
   });
 
+  it("shows the empty state when the reply is not an array (MISSION-157)", async () => {
+    vi.mocked(invoke).mockResolvedValue({ not: "a list" });
+    renderPage();
+    expect(await screen.findByText("Trash is empty")).toBeInTheDocument();
+  });
+
   it("lists trashed titles with restore and delete-forever actions", async () => {
     vi.mocked(invoke).mockResolvedValue(ITEMS);
     renderPage();

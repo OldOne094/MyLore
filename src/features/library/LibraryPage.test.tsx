@@ -238,6 +238,13 @@ describe("LibraryPage", () => {
     expect(listCalls()).toBe(1);
   });
 
+  it("shows the empty state when the listing reply is not an array (MISSION-157)", async () => {
+    mockLibrary({ not: "a list" });
+    renderPage();
+
+    expect(await screen.findByText("Your library is empty")).toBeInTheDocument();
+  });
+
   it("filters the library by content type through media_list", async () => {
     mockLibrary(TITLES);
     renderPage();
