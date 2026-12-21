@@ -44,7 +44,10 @@ export function unsupportedContentTypes(
 
   const served = new Set<string>();
   for (const provider of enabled) {
-    for (const type of provider.content_types) served.add(type);
+    // A partial provider row (missing `content_types`) is a foreign-data case:
+    // treat it as serving nothing rather than crashing the Discover page
+    // (MISSION-165).
+    for (const type of provider.content_types ?? []) served.add(type);
   }
 
   const unsupported = new Set<string>();

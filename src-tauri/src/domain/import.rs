@@ -322,8 +322,10 @@ pub fn dedup(row: &ImportRow, candidates: &[IdentityCandidate]) -> DedupMatch {
         Some(m) => {
             let outcome = match m.kind {
                 IdentityKind::Exact => RowOutcome::InLibrary,
-                IdentityKind::TitleExact | IdentityKind::Fuzzy => RowOutcome::Duplicate,
-                IdentityKind::None => RowOutcome::New,
+                IdentityKind::TitleExact => RowOutcome::Duplicate,
+                // Fuzzy is advisory: a similar title is a warning the user can
+                // still import, not a hard duplicate (code-review #2).
+                IdentityKind::Fuzzy | IdentityKind::None => RowOutcome::New,
             };
             DedupMatch {
                 outcome,
@@ -371,10 +373,19 @@ pub fn preview(items: &[ParsedItem], candidates: &[IdentityCandidate]) -> Import
             PreparedRow::Valid {
                 source_row,
                 row,
-                warnings,
+                mut warnings,
             } => {
                 valid += 1;
                 let m = dedup(&row, candidates);
+                if m.kind == IdentityKind::Fuzzy {
+                    warnings.push(warn(
+                        "title",
+                        format!(
+                            "possible duplicate of another title ({:.0}% similar)",
+                            m.score.unwrap_or(0.0) * 100.0
+                        ),
+                    ));
+                }
                 match m.outcome {
                     RowOutcome::New => new += 1,
                     RowOutcome::InLibrary => in_library += 1,
@@ -388,9 +399,8 @@ pub fn preview(items: &[ParsedItem], candidates: &[IdentityCandidate]) -> Import
                     matched_media_id: m.media_id.map(|id| id.as_str().to_string()),
                     match_kind: match m.kind {
                         IdentityKind::Exact => Some("in_library".to_string()),
-                        IdentityKind::TitleExact | IdentityKind::Fuzzy => {
-                            Some("duplicate".to_string())
-                        }
+                        IdentityKind::TitleExact => Some("duplicate".to_string()),
+                        IdentityKind::Fuzzy => Some("similar".to_string()),
                         IdentityKind::None => None,
                     },
                     match_score: m.score,
@@ -1106,6 +1116,30 @@ mod tests {
 
         assert_eq!(preview.items[2].outcome, RowOutcome::Invalid);
         assert!(preview.items[2].row.is_none());
+    }
+
+    /// code-review #2: a shared common word must not make an unrelated title a
+    /// duplicate, and a genuinely similar title is a warning the user can still
+    /// import rather than a blocked row.
+    #[test]
+    fn shared_stopwords_do_not_block_and_fuzzy_is_only_a_warning() {
+        let candidates = vec![candidate("m-1", "The Matrix", &[])];
+        let (row, _) = normalize(&item("The Hobbit")).unwrap();
+        let m = dedup(&row, &candidates);
+        assert_eq!(m.outcome, RowOutcome::New);
+        assert_eq!(m.kind, IdentityKind::None);
+
+        let candidates = vec![candidate("m-1", "Fairy Tail", &[])];
+        let preview = preview(&[item("Fairy Tail: Final Season")], &candidates);
+        assert_eq!(preview.items[0].outcome, RowOutcome::New);
+        assert_eq!(preview.items[0].match_kind.as_deref(), Some("similar"));
+        assert_eq!(preview.new, 1);
+        assert_eq!(preview.duplicates, 0);
+        assert!(preview.items[0]
+            .issues
+            .iter()
+            .any(|issue| issue.severity == Severity::Warning
+                && issue.message.contains("possible duplicate")));
     }
 
     #[test]

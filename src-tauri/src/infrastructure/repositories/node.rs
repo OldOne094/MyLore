@@ -11,7 +11,7 @@ use crate::error::AppError;
 use crate::infrastructure::content_node::{ensure_acyclic, validate_parent_belongs_to_media};
 
 /// A content-node row (structure only; per-node progress lives in `tracking`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct NodeRecord {
     pub id: String,
     pub media_id: String,

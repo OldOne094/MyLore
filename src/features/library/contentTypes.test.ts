@@ -49,4 +49,15 @@ describe("unsupportedContentTypes", () => {
     expect(unsupportedContentTypes([]).size).toBe(0);
     expect(unsupportedContentTypes([provider(false, ["anime"])]).size).toBe(0);
   });
+
+  it("tolerates a partial provider row with no content_types (MISSION-165)", () => {
+    // A missing field must mean "serves nothing", not a crash on `.for…of`.
+    const partial = { enabled: true } as unknown as {
+      enabled: boolean;
+      content_types: string[];
+    };
+    const unsupported = unsupportedContentTypes([provider(true, ["anime"]), partial]);
+    expect(unsupported.has("anime")).toBe(false);
+    expect(unsupported.has("manga")).toBe(true);
+  });
 });

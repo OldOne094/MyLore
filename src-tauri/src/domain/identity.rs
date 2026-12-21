@@ -20,6 +20,11 @@ use crate::domain::value_objects::{ExternalId, MediaId, ProviderId, Title};
 /// Score for a fold-equal title match (below an exact external id).
 pub const TITLE_EXACT_SCORE: f64 = 0.95;
 
+/// Minimum title similarity before an overlap counts as a `Fuzzy` match at all.
+/// Below this a shared common word ("The" in "The Hobbit" / "The Matrix") is
+/// not evidence of sameness (code-review #2).
+pub const FUZZY_MATCH_THRESHOLD: f64 = 0.4;
+
 /// A stored media the identity matcher compares an incoming record against.
 #[derive(Debug, Clone)]
 pub struct IdentityCandidate {
@@ -118,7 +123,7 @@ pub fn score_candidate(
         IdentityKind::Exact
     } else if titles_exact(&candidate.titles, incoming_titles) {
         IdentityKind::TitleExact
-    } else if similarity > 0.0 {
+    } else if similarity >= FUZZY_MATCH_THRESHOLD {
         IdentityKind::Fuzzy
     } else {
         IdentityKind::None
@@ -322,6 +327,28 @@ mod tests {
         assert!(ranked[0].score >= ranked[1].score);
         assert_eq!(ranked[2].media_id, media_id("m-3"));
         assert_eq!(ranked[2].kind, IdentityKind::None);
+    }
+
+    #[test]
+    fn a_shared_stopword_is_not_a_fuzzy_match() {
+        // code-review #2: "The Hobbit" and "The Matrix" share only "The".
+        let matrix = candidate("m-1", "The Matrix", &[]);
+        let incoming = title("The Hobbit");
+        assert!(title_similarity("The Hobbit", "The Matrix") > 0.0);
+        assert_eq!(
+            score_candidate(&matrix, &incoming, &[]).kind,
+            IdentityKind::None,
+            "a shared stopword must not flag a duplicate"
+        );
+        assert!(best_match(&incoming, &[], &[matrix]).is_none());
+
+        // A genuinely close title still matches.
+        let fairy = candidate("m-2", "Fairy Tail", &[]);
+        let sequel = title("Fairy Tail: Final Season");
+        assert_eq!(
+            score_candidate(&fairy, &sequel, &[]).kind,
+            IdentityKind::Fuzzy
+        );
     }
 
     #[test]

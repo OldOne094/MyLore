@@ -14,7 +14,7 @@ use crate::error::AppError;
 use crate::infrastructure::repositories::media::{row_to_summary, MediaSummary};
 
 /// The per-media user tracking state.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TrackingRecord {
     pub media_id: String,
     pub core_status: String,
@@ -30,7 +30,7 @@ pub struct TrackingRecord {
 }
 
 /// Per-node progress (part of the tracking aggregate).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct NodeProgress {
     pub node_id: String,
     pub state: String,

@@ -131,6 +131,7 @@ afterEach(async () => {
   vi.mocked(listen).mockReset();
   vi.mocked(buildAlignment).mockClear();
   await i18n.changeLanguage("en");
+  document.documentElement.removeAttribute("dir");
 });
 
 beforeEach(() => {
@@ -333,5 +334,18 @@ describe("GroupDetailPage", () => {
     await userEvent.type(await screen.findByLabelText("Your note"), "typing rebuilds nothing");
 
     expect(vi.mocked(buildAlignment).mock.calls.length).toBe(before);
+  });
+
+  it("keeps numeric progress stable under RTL (MISSION-165)", async () => {
+    await i18n.changeLanguage("ar");
+    document.documentElement.setAttribute("dir", "rtl");
+    mockWorld();
+    renderPage();
+
+    // Numeric cells opt into tabular figures, so a value does not jitter or
+    // reflow when the surrounding layout mirrors. (Visual bidi placement needs
+    // a real browser; this pins the part jsdom can assert.)
+    expect(await screen.findByText("40")).toHaveClass("tabular-nums");
+    expect(document.documentElement.getAttribute("dir")).toBe("rtl");
   });
 });

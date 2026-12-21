@@ -1,4 +1,4 @@
-﻿//! Pure OpenLibrary → domain mappers (MISSION-057).
+//! Pure OpenLibrary → domain mappers (MISSION-057).
 //!
 //! Books have no chapter tree, no relations and no "episodes", so this module
 //! only maps candidates (search), media (work + authors) and external ids
@@ -97,10 +97,17 @@ fn description_text(description: Option<&Description>) -> Option<String> {
 /// A search row → candidate. `None` when the row lacks a resolvable id/title.
 pub(crate) fn candidate(doc: &SearchDoc) -> Option<ProviderCandidate> {
     let id = work_id(doc.key.as_deref()?);
+    // A blank title is not a title: providers do send `""`/whitespace, and a
+    // candidate with no usable name is worse than no candidate (MISSION-165).
+    let title = doc
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())?;
     Some(ProviderCandidate {
         provider: PROVIDER_ID.to_string(),
         provider_id: id.clone(),
-        title: doc.title.clone()?,
+        title: title.to_string(),
         content_type: content_type(),
         release_year: doc.first_publish_year.map(|y| y as i32),
         cover_url: doc.cover_i.map(cover_url),
@@ -235,6 +242,27 @@ mod tests {
         let mut doc = search_doc();
         doc.title = None;
         assert!(candidate(&doc).is_none());
+    }
+
+    #[test]
+    fn candidate_drops_an_empty_or_blank_title() {
+        // Empty vs null vs missing: a provider that sends `""` or whitespace is
+        // just as unusable as one that omits the field (MISSION-165).
+        let mut doc = search_doc();
+        doc.title = Some(String::new());
+        assert!(candidate(&doc).is_none());
+        doc.title = Some("   ".to_string());
+        assert!(candidate(&doc).is_none());
+    }
+
+    #[test]
+    fn candidate_omits_absent_year_and_cover() {
+        let mut doc = search_doc();
+        doc.first_publish_year = None;
+        doc.cover_i = None;
+        let c = candidate(&doc).expect("title and id are present");
+        assert_eq!(c.release_year, None);
+        assert_eq!(c.cover_url, None);
     }
 
     #[test]

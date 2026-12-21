@@ -7,7 +7,7 @@
 //! Timestamps and ids are minted here (repositories are clock-free by design):
 //! ids are UUID-style, timestamps ISO 8601 UTC.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::str::FromStr;
 
 use chrono::Utc;
@@ -134,15 +134,18 @@ impl MediaService {
             .transpose()
             .map_err(|_| AppError::validation("release year out of range"))?;
 
-        let genres: Vec<String> = {
-            let mut seen = HashSet::new();
-            input
-                .genres
-                .into_iter()
-                .map(|genre| genre.trim().to_string())
-                .filter(|genre| !genre.is_empty() && seen.insert(genre.clone()))
-                .collect()
-        };
+        // Resolve typed genre names to genre ids like the edit path does; a
+        // raw name used as `genre_id` violated the FK and failed the add
+        // (code-review #4).
+        let mut genres = Vec::new();
+        for name in &input.genres {
+            let name = name.trim();
+            if !name.is_empty() {
+                genres.push(media_repo::resolve_genre(&self.pool, name).await?);
+            }
+        }
+        genres.sort();
+        genres.dedup();
 
         let media = Media {
             id,
@@ -526,6 +529,28 @@ mod tests {
         assert_eq!(stored.pub_status, "ongoing");
         assert_eq!(stored.release_year, Some(2026));
         assert_eq!(stored.pages, Some(320));
+        assert_eq!(stored.genres, vec!["fantasy".to_string()]);
+    }
+
+    /// code-review #4: a hand-typed genre ("Fantasy") used to be saved as a
+    /// genre_id and fail the FK; it must resolve to the seed row like the edit
+    /// path does.
+    #[tokio::test]
+    async fn add_media_resolves_a_hand_typed_genre_name() {
+        let (pool, _path) = migrated_pool("media_service_genre_name.db").await;
+        let service = MediaService::new(pool.clone());
+
+        let mut typed = input();
+        typed.genres = vec!["Fantasy".into()];
+        let id = service
+            .add_media(typed)
+            .await
+            .expect("add media with a typed genre");
+
+        let stored = media::get(&pool, id.as_str())
+            .await
+            .expect("get")
+            .expect("stored");
         assert_eq!(stored.genres, vec!["fantasy".to_string()]);
     }
 

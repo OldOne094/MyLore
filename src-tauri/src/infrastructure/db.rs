@@ -385,6 +385,44 @@ mod tests {
         cleanup_files(&path);
     }
 
+    /// MISSION-165: a database file that predates the migration bookkeeping (an
+    /// old install) must migrate forward when opened — not be refused, and not
+    /// be mistaken for a fresh schema that needs nothing.
+    #[tokio::test]
+    async fn init_migrates_an_older_database_file_without_bookkeeping() {
+        let path = temp_db_path("older_on_disk.db");
+        {
+            // `connect` creates the file and applies the pragmas but runs no
+            // migrations: the oldest on-disk shape we can construct honestly.
+            let pool = connect(&path).await.expect("create the old file");
+            let (bookkeeping,): (i64,) = sqlx::query_as(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
+            )
+            .fetch_one(&pool)
+            .await
+            .expect("inspect schema");
+            assert_eq!(bookkeeping, 0, "the file predates migration bookkeeping");
+            pool.close().await;
+        }
+        assert!(path.exists(), "the old file is on disk before init");
+
+        let pool = init(&path).await.expect("migrate the older file");
+        assert_eq!(
+            applied_migration_version(&pool).await.expect("version"),
+            latest_migration_version(),
+            "opening the older file must apply every embedded migration"
+        );
+        let (table,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'media_field_override'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("check a late-migration table");
+        assert_eq!(table, 1, "a late migration ran against the older file");
+        pool.close().await;
+        cleanup_files(&path);
+    }
+
     #[tokio::test]
     async fn pending_migrations_tracks_applied_state() {
         // A missing file and a fresh schema count as zero pending.

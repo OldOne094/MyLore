@@ -190,6 +190,40 @@ mod tests {
         std::fs::remove_file(&path).ok();
     }
 
+    /// MISSION-165: concurrent writers through one shared store must not lose
+    /// keys to a read-modify-write race — every `set` locks, inserts and flushes
+    /// under the same guard, so last-writer-wins at the map level still keeps
+    /// every distinct key.
+    #[test]
+    fn concurrent_writers_keep_every_key() {
+        let path = temp_store_file("concurrent.json");
+        let _ = std::fs::remove_file(&path);
+        let store: Arc<dyn SecretStore> = Arc::new(FileSecretStore::load(path.clone()));
+
+        let mut writers = Vec::new();
+        for index in 0..16 {
+            let store = store.clone();
+            writers.push(std::thread::spawn(move || {
+                store
+                    .set(&format!("provider-{index}"), &format!("key-{index}"))
+                    .expect("write");
+            }));
+        }
+        for writer in writers {
+            writer.join().expect("writer thread");
+        }
+
+        let on_disk = std::fs::read_to_string(&path).expect("read store");
+        for index in 0..16 {
+            assert!(
+                on_disk.contains(&format!("provider-{index}")),
+                "key provider-{index} was lost by a concurrent write"
+            );
+        }
+
+        std::fs::remove_file(&path).ok();
+    }
+
     #[test]
     fn operations_report_errors_on_a_poisoned_lock() {
         // MISSION-141: a poisoned lock must surface as an error, never panic

@@ -6,7 +6,7 @@ use sqlx::Row;
 use crate::error::AppError;
 
 /// A review (one per media).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ReviewRecord {
     pub media_id: String,
     pub rating: Option<i64>,

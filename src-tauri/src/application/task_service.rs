@@ -575,6 +575,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancel_after_a_task_finished_leaves_its_result_intact() {
+        // MISSION-165: cancel racing an in-flight task. The runner here wins the
+        // race, so the late cancel must be a no-op — it may not rewrite the
+        // terminal state or drop the typed result.
+        let (manager, _seen) = collecting_manager();
+        let id = manager.spawn(
+            TaskKind::ImportFile,
+            "already done".to_string(),
+            |_reporter| async move { Ok(json!({ "committed": 2 })) },
+        );
+        let finished = wait_terminal(&manager, &id).await;
+        assert_eq!(finished.state, TaskState::Success);
+
+        manager.cancel(&id).expect("task exists");
+        let after = manager.get(&id).expect("task still tracked");
+        assert_eq!(after.state, TaskState::Success);
+        assert_eq!(after.result, Some(json!({ "committed": 2 })));
+        assert_eq!(after.progress, finished.progress);
+    }
+
+    #[tokio::test]
     async fn cancel_flips_the_flag_and_runners_can_bail() {
         let (manager, seen) = collecting_manager();
         let id = manager.spawn(

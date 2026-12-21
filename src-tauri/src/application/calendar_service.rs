@@ -316,6 +316,57 @@ mod tests {
         cleanup_files(&path);
     }
 
+    /// MISSION-165: the *local* date decides the bucket, not the UTC date. One
+    /// event at local 23:30 on Dec 31 and one at 00:30 on Jan 1 must stay in
+    /// their own months even when their UTC offset pushes them across the year
+    /// boundary — the ±1-day query window exists for exactly this.
+    #[tokio::test]
+    async fn activity_across_the_local_new_year_lands_in_its_own_month() {
+        let (pool, path) = migrated_pool("calendar_rollover.db").await;
+        let service = CalendarService::new(pool.clone());
+        seed_media(&pool, "m-1", "anime", "Series").await;
+        seed_activity(
+            &pool,
+            "a-dec",
+            "m-1",
+            "started",
+            &at_local(2025, 12, 31, 23, 30),
+        )
+        .await;
+        seed_activity(
+            &pool,
+            "a-jan",
+            "m-1",
+            "started",
+            &at_local(2026, 1, 1, 0, 30),
+        )
+        .await;
+
+        let december = service.month(2025, 12).await.expect("december");
+        let january = service.month(2026, 1).await.expect("january");
+
+        let dec_last = december.days.last().expect("dec 31");
+        assert_eq!(dec_last.date, "2025-12-31");
+        assert_eq!(
+            dec_last.activity.len(),
+            1,
+            "the 23:30 event stays in December"
+        );
+        assert_eq!(dec_last.activity[0].time.as_deref(), Some("23:30"));
+
+        let jan_first = january.days.first().expect("jan 1");
+        assert_eq!(jan_first.date, "2026-01-01");
+        assert_eq!(
+            jan_first.activity.len(),
+            1,
+            "the 00:30 event starts January"
+        );
+        assert_eq!(jan_first.activity[0].time.as_deref(), Some("00:30"));
+
+        pool.close().await;
+        cleanup_files(&path);
+    }
+
     #[tokio::test]
     async fn rejects_invalid_year_and_month() {
         let (pool, path) = migrated_pool("calendar_service_validate.db").await;

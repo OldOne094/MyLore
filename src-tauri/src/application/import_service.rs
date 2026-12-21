@@ -49,6 +49,44 @@ pub struct ImportService {
     coordinator: Arc<ProviderCoordinator>,
 }
 
+/// Provider payloads echo the main title back as the "original title" (RAWG,
+/// AniList, Bangumi all can) or repeat an alternative, and `Title::new`
+/// rejects those as duplicates. Drop blanks and duplicates here so one
+/// provider's redundant metadata cannot make an import fail for every
+/// provider (code-review #3).
+fn clean_titles(
+    main: String,
+    original: Option<String>,
+    alternatives: Vec<String>,
+) -> (String, Option<String>, Vec<String>) {
+    let mut seen = vec![main.trim().to_lowercase()];
+    let original = original
+        .map(|value| value.trim().to_string())
+        .filter(|value| {
+            let key = value.to_lowercase();
+            if value.is_empty() || seen.contains(&key) {
+                false
+            } else {
+                seen.push(key);
+                true
+            }
+        });
+    let mut clean_alternatives = Vec::new();
+    for value in alternatives {
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        let key = value.to_lowercase();
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        clean_alternatives.push(value.to_string());
+    }
+    (main, original, clean_alternatives)
+}
+
 impl ImportService {
     pub fn new(pool: SqlitePool, coordinator: Arc<ProviderCoordinator>) -> Self {
         Self { pool, coordinator }
@@ -70,11 +108,12 @@ impl ImportService {
             .get_details(provider, provider_id, &token)
             .await?;
 
-        let titles = Title::new(
+        let (main, original, alternatives) = clean_titles(
             details.title_main.clone(),
             details.title_original.clone(),
             details.alt_titles.clone(),
-        )?;
+        );
+        let titles = Title::new(main, original, alternatives)?;
 
         let mut external_ids = details.external_ids.clone();
         // The provider's own (provider, provider_id) pair is the identity an
@@ -90,17 +129,21 @@ impl ImportService {
         let library = media_repo::identity_candidates(&self.pool).await?;
         if let Some(m) = identity::best_match(&titles, &external_ids, &library) {
             let kind = match m.kind {
-                IdentityKind::Exact => "in_library",
-                IdentityKind::TitleExact | IdentityKind::Fuzzy => "duplicate",
-                IdentityKind::None => "new",
+                IdentityKind::Exact => Some("in_library"),
+                IdentityKind::TitleExact => Some("duplicate"),
+                // A fuzzy title is advisory only; import the new title rather
+                // than silently opening a merely similar one (code-review #2).
+                IdentityKind::Fuzzy | IdentityKind::None => None,
             };
-            return Ok(ProviderImportView {
-                media_id: m.media_id.as_str().to_string(),
-                created: false,
-                identity_kind: kind.to_string(),
-                title: details.title_main.clone(),
-                content_type: details.content_type.as_str().to_string(),
-            });
+            if let Some(kind) = kind {
+                return Ok(ProviderImportView {
+                    media_id: m.media_id.as_str().to_string(),
+                    created: false,
+                    identity_kind: kind.to_string(),
+                    title: details.title_main.clone(),
+                    content_type: details.content_type.as_str().to_string(),
+                });
+            }
         }
 
         let media_id = self
@@ -586,6 +629,31 @@ mod tests {
         assert_eq!(second.media_id, first.media_id);
 
         pool.close().await;
+        cleanup_files(&path);
+    }
+
+    /// code-review #3: providers such as RAWG/AniList/Bangumi can send
+    /// `title_original` equal to `title_main`; `Title::new` rejects duplicates,
+    /// so the whole import used to fail.
+    #[tokio::test]
+    async fn import_succeeds_when_the_provider_echoes_the_main_title_as_original() {
+        let (pool, path) = migrated_pool("import_service_dup_title.db").await;
+        let mut details = media("x-dup", "The Matrix");
+        details.title_original = Some("THE MATRIX".to_string());
+        details.alt_titles = vec!["The Matrix".to_string(), "Matrix".to_string()];
+        let provider: Arc<dyn Provider> = Arc::new(FakeProvider {
+            id: "fake".into(),
+            behavior: Mutex::new(Behavior::Ok(Box::new(details), nodes())),
+        });
+        let service = ImportService::new(pool.clone(), coord(provider));
+
+        let view = service
+            .import_from_provider("fake", "x-dup")
+            .await
+            .expect("an echoed title must not fail the import");
+        assert!(view.created, "the title is created, not rejected");
+        assert_eq!(view.title, "The Matrix");
+
         cleanup_files(&path);
     }
 

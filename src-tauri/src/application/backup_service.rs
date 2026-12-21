@@ -334,6 +334,9 @@ impl BackupService {
         // 3. Write the archive: meta, snapshot, then each asset file.
         let meta_json = serde_json::to_string_pretty(&meta)?;
         write_archive(&partial, &meta_json, &snapshot, &asset_files, &mut on_asset)?;
+        // The snapshot was streamed into the archive; leaving the temp copy
+        // behind leaked one full database-sized file per backup (code-review #7).
+        let _ = std::fs::remove_file(&snapshot);
 
         // 4. Rename into place, then re-open and validate what we shipped.
         std::fs::rename(&partial, &dest)?;
@@ -613,7 +616,7 @@ impl BackupService {
                     AppError::validation("backup manifest has an invalid asset path")
                 })?;
             std::fs::copy(
-                staged_asset_path(staged_db, entry),
+                staged_asset_path(staged_db, entry)?,
                 images_dir.join(file_name),
             )?;
         }
@@ -789,6 +792,11 @@ fn extract_archive(
     staging: &Path,
     mut on_asset: impl FnMut(u32, u32),
 ) -> Result<PathBuf, AppError> {
+    // Validate the manifest paths before touching the filesystem, so a crafted
+    // archive is refused rather than written outside staging (code-review #8).
+    for entry in &meta.assets {
+        safe_asset_path(staging, &entry.file)?;
+    }
     let invalid = |message: &'static str| AppError::validation(message);
     let file =
         std::fs::File::open(archive_path).map_err(|_| invalid("backup file cannot be opened"))?;
@@ -816,12 +824,28 @@ fn extract_archive(
     Ok(staged_db)
 }
 
+/// A manifest asset path checked to be a plain relative path under the assets
+/// folder. A crafted `.mylore` must not be able to write outside the staging
+/// directory (code-review #8).
+fn safe_asset_path(root: &Path, entry_file: &str) -> Result<PathBuf, AppError> {
+    let invalid = || AppError::validation("backup manifest has an unsafe asset path");
+    let relative = Path::new(entry_file);
+    let plain_components = relative
+        .components()
+        .all(|component| matches!(component, std::path::Component::Normal(_)));
+    if relative.is_absolute()
+        || !plain_components
+        || !entry_file.starts_with(&format!("{ASSETS_PREFIX}/"))
+    {
+        return Err(invalid());
+    }
+    Ok(root.join(relative))
+}
+
 /// The staged copy of a manifest asset (next to the staged snapshot).
-fn staged_asset_path(staged_db: &Path, entry: &AssetManifestEntry) -> PathBuf {
-    staged_db
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(&entry.file)
+fn staged_asset_path(staged_db: &Path, entry: &AssetManifestEntry) -> Result<PathBuf, AppError> {
+    let root = staged_db.parent().unwrap_or_else(|| Path::new("."));
+    safe_asset_path(root, &entry.file)
 }
 
 /// Best-effort undo of a failed swap: remove anything swapped in, then move
@@ -1043,8 +1067,57 @@ mod tests {
             vec![(1, 4), (2, 4), (3, 4), (4, 4)],
             "one tick per asset, ending at the total"
         );
+        // code-review #7: the temp database snapshot must not survive a backup.
+        assert!(
+            h.data_dir
+                .join("backups")
+                .read_dir()
+                .expect("backups dir")
+                .flatten()
+                .all(|entry| !entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".snapshot-")),
+            "no .snapshot-*.tmp may be left behind"
+        );
 
         h.cleanup().await;
+    }
+
+    /// code-review #8: a crafted manifest path must be refused before anything
+    /// is written outside the staging directory.
+    #[test]
+    fn extract_archive_rejects_a_manifest_path_that_escapes_staging() {
+        let meta = BackupMeta {
+            format_version: FORMAT_VERSION,
+            app_version: "test".to_string(),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            media_count: 0,
+            asset_count: 1,
+            encrypted: false,
+            schema_version: None,
+            assets: vec![AssetManifestEntry {
+                id: "a-1".to_string(),
+                file: "../escape.jpg".to_string(),
+            }],
+        };
+        let staging = std::env::temp_dir().join(format!("mylore-staging-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&staging).expect("staging");
+        let err = extract_archive(Path::new("missing.mylore"), &meta, &staging, |_, _| {})
+            .expect_err("traversal path must be refused");
+        assert!(err.to_string().contains("unsafe asset path"), "got: {err}");
+
+        let absolute = BackupMeta {
+            assets: vec![AssetManifestEntry {
+                id: "a-1".to_string(),
+                file: "/tmp/abs.jpg".to_string(),
+            }],
+            ..meta
+        };
+        assert!(
+            extract_archive(Path::new("missing.mylore"), &absolute, &staging, |_, _| {}).is_err()
+        );
+        std::fs::remove_dir_all(&staging).ok();
     }
 
     /// MISSION-156: a restore reports one tick per staged asset file.
