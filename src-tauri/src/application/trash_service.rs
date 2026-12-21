@@ -50,7 +50,7 @@ pub struct MediaTrashPayload {
 #[serde(untagged)]
 enum StoredMediaTrash {
     Full(Box<MediaTrashPayload>),
-    Legacy(media::MediaRecord),
+    Legacy(Box<media::MediaRecord>),
 }
 
 impl StoredMediaTrash {
@@ -58,7 +58,7 @@ impl StoredMediaTrash {
         match self {
             StoredMediaTrash::Full(payload) => *payload,
             StoredMediaTrash::Legacy(media) => MediaTrashPayload {
-                media,
+                media: *media,
                 nodes: Vec::new(),
                 progress: Vec::new(),
                 review: None,
