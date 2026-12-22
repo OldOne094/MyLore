@@ -71,23 +71,23 @@ pub fn run() {
                 Err(error) => tracing::warn!(%error, "pre-migration backup failed; continuing"),
             }
 
-            let pool = tauri::async_runtime::block_on(infrastructure::db::connect_keyed(
+            // MISSION-088 / MISSION-179 (code-review #10): a database that is
+            // corrupt *or cannot be opened at all* must not abort setup — the
+            // window has to appear so the recovery screen can offer a restore
+            // or a fresh start. `open_for_startup` reports `healthy = false`
+            // with an inert pool instead of failing.
+            let opened = tauri::async_runtime::block_on(infrastructure::db::open_for_startup(
                 &db_path,
                 db_key.as_deref(),
-            ))?;
-            tracing::info!(
-                db = %db_path.display(),
-                ms = startup.elapsed().as_millis() as u64,
-                "database opened"
-            );
-
-            // MISSION-088: verify integrity before migrating. On corruption
-            // the app still launches — in recovery mode — so the recovery
-            // screen can offer a restore or a fresh start instead of the
-            // process dying before any window shows.
-            let database_ok =
-                tauri::async_runtime::block_on(infrastructure::db::integrity_check(&pool)).is_ok();
+            ));
+            let pool = opened.pool;
+            let database_ok = opened.healthy;
             if database_ok {
+                tracing::info!(
+                    db = %db_path.display(),
+                    ms = startup.elapsed().as_millis() as u64,
+                    "database opened"
+                );
                 if let Err(error) =
                     tauri::async_runtime::block_on(infrastructure::db::migrate(&pool))
                 {
@@ -107,7 +107,7 @@ pub fn run() {
                     );
                 }
             } else {
-                tracing::error!("database failed its integrity check; starting in recovery mode");
+                tracing::error!("database unavailable; starting in recovery mode");
             }
             app.manage(pool.clone());
             app.manage(Arc::new(AppHealth::new(database_ok)));
@@ -137,18 +137,21 @@ pub fn run() {
 
             // Automatic backup check (MISSION-086): shortly after startup,
             // create a backup when the preference is on and the newest
-            // archive is older than the configured interval.
-            let auto_backups = backups.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
-                match auto_backups.auto_backup_if_due().await {
-                    Ok(Some(report)) => {
-                        tracing::info!(path = %report.path, "automatic backup created")
+            // archive is older than the configured interval. Skipped in
+            // recovery mode — the pool is inert and the library unreadable.
+            if database_ok {
+                let auto_backups = backups.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                    match auto_backups.auto_backup_if_due().await {
+                        Ok(Some(report)) => {
+                            tracing::info!(path = %report.path, "automatic backup created")
+                        }
+                        Ok(None) => {}
+                        Err(error) => tracing::warn!(%error, "automatic backup failed"),
                     }
-                    Ok(None) => {}
-                    Err(error) => tracing::warn!(%error, "automatic backup failed"),
-                }
-            });
+                });
+            }
             app.manage(backups);
 
             // NovelUpdates fetch bridge (MISSION-129): a visible mini webview

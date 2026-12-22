@@ -62,6 +62,57 @@ pub async fn connect_keyed(db_path: &Path, key: Option<&str>) -> Result<SqlitePo
         .map_err(|e| AppError::internal(format!("failed to open database: {e}")))
 }
 
+/// Outcome of opening the database at startup.
+pub struct StartupOpen {
+    pub pool: SqlitePool,
+    /// True only when the file opened *and* passed `PRAGMA integrity_check`.
+    pub healthy: bool,
+}
+
+/// Startup open that never aborts setup (MISSION-179, code-review #10): a file
+/// SQLite cannot open (garbage bytes, a corrupt header, a wrong encryption
+/// key) falls back to an inert in-memory pool with `healthy = false`, so the
+/// window still opens on the recovery screen instead of the process dying
+/// before any window exists. Recovery commands never query this pool.
+pub async fn open_for_startup(db_path: &Path, key: Option<&str>) -> StartupOpen {
+    match connect_keyed(db_path, key).await {
+        Ok(pool) => match integrity_check(&pool).await {
+            Ok(()) => StartupOpen {
+                pool,
+                healthy: true,
+            },
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    "database failed its integrity check; starting in recovery mode"
+                );
+                StartupOpen {
+                    pool,
+                    healthy: false,
+                }
+            }
+        },
+        Err(error) => {
+            tracing::error!(
+                %error,
+                "database could not be opened; starting in recovery mode"
+            );
+            StartupOpen {
+                pool: inert_pool(),
+                healthy: false,
+            }
+        }
+    }
+}
+
+/// A lazy, never-used in-memory pool that satisfies the services' `SqlitePool`
+/// field while in recovery mode.
+fn inert_pool() -> SqlitePool {
+    SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_lazy_with(SqliteConnectOptions::new().in_memory(true))
+}
+
 /// Validate a user-supplied file path for IPC commands. Rejects:
 /// - empty paths
 /// - paths with null bytes (classic C-string truncation attack)
@@ -320,6 +371,45 @@ mod tests {
 
         let result = init(&path).await;
         assert!(result.is_err(), "startup must reject a corrupt database");
+        cleanup_files(&path);
+    }
+
+    /// MISSION-179 (code-review #10): a file SQLite cannot open must not abort
+    /// startup — it yields `healthy = false` with an inert pool so the window
+    /// opens straight onto the recovery screen.
+    #[tokio::test]
+    async fn startup_open_of_a_corrupt_file_falls_into_recovery_mode() {
+        let path = temp_db_path("corrupt_recovery.db");
+        std::fs::write(&path, b"garbage".repeat(1024)).expect("write corrupt db file");
+
+        let opened = open_for_startup(&path, Some("not-the-key")).await;
+        assert!(!opened.healthy, "an unopenable file is not healthy");
+        let (one,): (i64,) = sqlx::query_as("SELECT 1")
+            .fetch_one(&opened.pool)
+            .await
+            .expect("the inert pool is usable for state wiring");
+        assert_eq!(one, 1);
+        assert!(
+            sqlx::query("SELECT COUNT(*) FROM media")
+                .fetch_one(&opened.pool)
+                .await
+                .is_err(),
+            "no schema lives in the inert pool"
+        );
+        opened.pool.close().await;
+        cleanup_files(&path);
+    }
+
+    #[tokio::test]
+    async fn startup_open_reports_a_healthy_database() {
+        let path = temp_db_path("healthy_startup.db");
+        {
+            let pool = init(&path).await.expect("init");
+            pool.close().await;
+        }
+        let opened = open_for_startup(&path, None).await;
+        assert!(opened.healthy, "a migrated database opens healthy");
+        opened.pool.close().await;
         cleanup_files(&path);
     }
 
