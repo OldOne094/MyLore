@@ -598,6 +598,49 @@ two overstated ones** — recorded here so they are neither trusted nor re-fixed
 | MISSION-174 | **The content-type list lives in three layers with no cross-check.** `ContentType` is defined once in Rust (`domain/enums.rs:65-83`) and restated by the DB CHECK, the frontend list (`features/library/contentTypes.ts`) and the import/export mapping; they agree today but nothing fails if one drifts (MISSION-159's guard covers the *field policy* against `progress.rs`, not this enum). Add a guard test — in the same style as `mediaFields.test.ts` reading `progress.rs` — that parses the shipped migration's `content_type` CHECK and the frontend list and asserts both equal `ContentType::ALL` in order, so a new type stops the build until every layer states it. | 109, 159 | Optional | S |
 | MISSION-175 | **Restore's atomicity is tested against sabotage, not against a crash.** MISSION-085 pins the rollback when the swap fails *after* quarantine, but nothing exercises the app dying *between* quarantine and the new files landing. Add a fault-injection point (or a subprocess killed mid-swap) and assert the next boot finds either the intact old world or the intact new one — never a half-swapped data dir — and that the quarantine is always recoverable. | 085 | Optional | S |
 
+### M23 · Code-review follow-up (2026-12-20)
+
+A second code review (Claude, 2026-12-20) raised 11 important findings and 13 medium
+observations. Six important findings were confirmed against the code and fixed in the same pass;
+the rest are recorded here as missions. (The reviewer's own limit noted: the app, Rust tests and
+e2e were not run — every claim was re-checked in the source before acting.)
+
+**Fixed in this pass (with regression tests):**
+- **#1 Trash lost the aggregate.** `TrashService::delete_media` stored only the `MediaRecord`,
+  while the delete cascades content nodes, node progress, review, tracking and collection
+  membership — restoring brought back a bare title. Trash now saves a `MediaTrashPayload` (media +
+  nodes + progress + review + tracking + memberships), delete writes the before-image and the
+  cascade in one transaction, and restore rebuilds parents-before-children plus every dependent
+  row (rolling back with one `DELETE FROM media` if anything fails). Legacy bare-record trash
+  rows still restore. Test: `restore_brings_back_the_whole_aggregate`.
+- **#2 Distinct titles counted as duplicates.** Any similarity > 0 was a `Fuzzy` match, so
+  "The Hobbit" vs "The Matrix" (shared "The") was a duplicate. Added `FUZZY_MATCH_THRESHOLD = 0.4`;
+  fuzzy hits are now an advisory warning in file import (row stays `New`, importable) and no
+  longer block provider import. Tests: `a_shared_stopword_is_not_a_fuzzy_match`,
+  `shared_stopwords_do_not_block_and_fuzzy_is_only_a_warning`.
+- **#3 Provider import failed when `title_original == title_main`.** `Title::new` rejects the
+  duplicate; provider import passed it straight through (RAWG/AniList/Bangumi). A shared
+  `clean_titles` drops blank/duplicate original and alternative titles before validation. Test:
+  `import_succeeds_when_the_provider_echoes_the_main_title_as_original`.
+- **#4 Manual add with a typed genre failed.** `add_media` saved the typed text as `genre_id`;
+  now resolves via `resolve_genre` like the edit path. Test:
+  `add_media_resolves_a_hand_typed_genre_name`.
+- **#7 Every backup leaked a full DB copy.** `guard.disarm()` also kept `.snapshot-*.tmp`; the
+  snapshot is now removed after the archive is written. Asserted in
+  `create_reports_asset_packing_progress`.
+- **#8 Path traversal on restore.** Manifest asset paths were joined unvalidated; now
+  `safe_asset_path` requires a plain relative path under `assets/` before any write. Test:
+  `extract_archive_rejects_a_manifest_path_that_escapes_staging`.
+
+| Mission | Description | Deps | Pri | Cplx |
+|---------|-------------|------|-----|------|
+| MISSION-176 | **MangaDex search with a content type always 400s.** `infrastructure/providers/mangadex/mod.rs` sends `format[]`, which the API rejects ("The property format is not defined"); normalization also maps manhua/manhwa through `zh`/`ko` originalLanguage as generic manga and reads the wrong link key (review #5). Drop `format[]`, rely on `originalLanguage`, fix the link key, with fixtures. | 056 | Important | S |
+| MISSION-177 | **AniList browser sign-in does not work.** `application/providers/oauth.rs` uses the `/api/v1/` token endpoint (404; `/api/v2/` exists), `read_to_string` has no timeout (the loopback port 24110 stays bound), and `accept()` discards what it read (review #6). Move to v2, read only the headers, add a bounded wait. | 054, 063 | Important | M |
+| MISSION-178 | **Merge can fail midway or lose data.** `application/merge_service.rs`: moving a duplicate's provider id can conflict on `(provider, ext_id)`, the steps are not one transaction (a stray trash row can remain), and when both sides have a review/tracking the duplicate's is lost with no undo (review #9). One transaction, delete duplicate ids before moving, carry its review/tracking in the payload. | 089 | Important | M |
+| MISSION-179 | **An unopenable/corrupt DB can skip the recovery screen.** `lib.rs` does `connect_keyed(...)?` before `integrity_check`, so a file SQLite cannot open exits before any window (review #10). Turn a failed open into recovery mode too and test with a corrupt file. | 088 | Important | M |
+| MISSION-180 | **Medium review bundle.** Verified observations from the 2026-12-20 review: `images.rs` fetch has no timeout/size cap and runs serially; selection survives a filter change in `LibraryPage.tsx`; `ShareableStatsCard.ts` prints the completion rate as a fraction; `StatsPage.tsx` labels the content-type card "Top genre"; `recap_service.rs` never logs an "added" activity; Jikan fetches only the first page of episodes; MangaDex caps chapters at 500 and duplicates per scan team; `NodeTree.tsx` marks podcast episodes `read` not `watched`; CSV mapping omits status/rating/review/progress; `import.rs` accepts rating 0 though the DB requires 1–10; `tracking_service.rs` uses UTC "today"; `status.rs` resets `repeat_count` on leaving Repeat (intended — document it); 19 npm audit entries (2 critical, 4 runtime). Fix each with a test. | — | Optional | M |
+| MISSION-181 | **Group key / invite / relay review notes** (from the review's incomplete section): invite relays are not saved on accept; a key rotation is not pushed to the other members; a removed member can return from the group state document; the `p2p` and `db-encryption` features are not in CI. Verify each in the code first, then fix and add the CI legs (overlaps MISSION-170). | 118, 170 | Optional | M |
+
 ---
 
 ## 4. Execution workflow (per mission)
