@@ -47,6 +47,12 @@ pub struct CsvMapping {
     pub external_id: Option<String>,
     pub cover_url: Option<String>,
     pub banner_url: Option<String>,
+    /// User-state columns so an export CSV can round-trip through the mapping
+    /// (code-review): status, rating, review and progress.
+    pub my_status: Option<String>,
+    pub my_rating: Option<String>,
+    pub my_review: Option<String>,
+    pub progress: Option<String>,
     /// CSV field delimiter (default `,`; `\\t` means a tab).
     pub delimiter: String,
     /// List separator for multi-value cells (default `,`).
@@ -82,6 +88,10 @@ impl Default for CsvMapping {
             external_id: None,
             cover_url: None,
             banner_url: None,
+            my_status: None,
+            my_rating: None,
+            my_review: None,
+            progress: None,
             delimiter: ",".to_string(),
             separator: ",".to_string(),
         }
@@ -148,10 +158,10 @@ impl CsvParser {
             external_ids: self.external_ids(record, columns),
             cover_url: self.cell(record, columns, &self.mapping.cover_url),
             banner_url: self.cell(record, columns, &self.mapping.banner_url),
-            my_status: None,
-            my_rating: None,
-            my_review: None,
-            progress: None,
+            my_status: self.cell(record, columns, &self.mapping.my_status),
+            my_rating: self.cell(record, columns, &self.mapping.my_rating),
+            my_review: self.cell(record, columns, &self.mapping.my_review),
+            progress: self.cell(record, columns, &self.mapping.progress),
             started_at: None,
             completed_at: None,
             repeat_count: None,
@@ -334,6 +344,27 @@ mod tests {
         let items = CsvParser::new(mapping()).parse(source).expect("valid");
         let rows: Vec<usize> = items.iter().map(|item| item.row).collect();
         assert_eq!(rows, vec![1, 2, 3]);
+    }
+
+    /// code-review: the export's user-state columns had no mapping slots, so a
+    /// CSV export could not round-trip status/rating/review/progress.
+    #[test]
+    fn maps_user_state_columns_into_items() {
+        let map = CsvMapping {
+            title: Some("Title".to_string()),
+            my_status: Some("my_status".to_string()),
+            my_rating: Some("my_rating".to_string()),
+            my_review: Some("my_review".to_string()),
+            progress: Some("progress".to_string()),
+            ..CsvMapping::default()
+        };
+        let source = "Title,my_status,my_rating,my_review,progress\n\
+                      Sword of the Dawn,in_progress,9,Lovely.,12";
+        let item = &CsvParser::new(map).parse(source).expect("valid")[0];
+        assert_eq!(item.my_status.as_deref(), Some("in_progress"));
+        assert_eq!(item.my_rating.as_deref(), Some("9"));
+        assert_eq!(item.my_review.as_deref(), Some("Lovely."));
+        assert_eq!(item.progress.as_deref(), Some("12"));
     }
 
     #[test]

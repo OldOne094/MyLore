@@ -248,7 +248,22 @@ fn tag_names(tags: &[Tag], group: &str) -> Vec<String> {
 pub(crate) fn nodes(chapters: &[Chapter], manga_id: &str) -> Vec<ProviderNode> {
     let mut volumes: Vec<ProviderNode> = Vec::new();
     let mut loose: Vec<ProviderNode> = Vec::new();
+    let mut seen_numbers: HashSet<String> = HashSet::new();
     for (idx, chapter) in chapters.iter().enumerate() {
+        // Several scanlation groups upload the same chapter number; the feed
+        // lists one row per upload, so keep the first and skip the rest
+        // (code-review).
+        if let Some(number) = chapter
+            .attributes
+            .chapter
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+        {
+            if !seen_numbers.insert(number.to_string()) {
+                continue;
+            }
+        }
         let node = chapter_node(chapter, idx as i64 + 1);
         match chapter
             .attributes
@@ -544,6 +559,35 @@ mod tests {
             ext.iter().all(|e| e.provider().as_str() != "amz"),
             "unsupported sites dropped"
         );
+    }
+
+    /// code-review: several scanlation groups upload the same chapter number;
+    /// the tree must keep one node per number (first in the ordered feed).
+    #[test]
+    fn duplicate_chapter_numbers_are_collapsed() {
+        let data: super::super::response::FeedResponse = parse("chapter_feed.json");
+        let mut chapters = data.data.clone();
+        let mut duplicate = chapters[0].clone();
+        duplicate.id = "ch-duplicate".to_string();
+        duplicate.attributes.title = Some("Other scan group".to_string());
+        chapters.push(duplicate);
+
+        let tree = nodes(&chapters, "11111111-1111-1111-1111-111111111111");
+        let chapter_count: usize = tree
+            .iter()
+            .map(|n| {
+                if n.kind == NodeKind::Chapter {
+                    1
+                } else {
+                    n.children.len()
+                }
+            })
+            .sum();
+        assert_eq!(chapter_count, 4, "the duplicate upload is skipped");
+        let has_duplicate = tree
+            .iter()
+            .any(|n| n.id == "ch-duplicate" || n.children.iter().any(|c| c.id == "ch-duplicate"));
+        assert!(!has_duplicate);
     }
 
     #[test]

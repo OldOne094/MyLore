@@ -719,7 +719,11 @@ mod tests {
         for id in &ids {
             let entries = activity::list_for_media(&pool, id, 10).await.expect("list");
             let kinds: Vec<&str> = entries.iter().map(|e| e.kind.as_str()).collect();
-            assert_eq!(kinds, vec!["started"], "bulk transitions log per media");
+            assert_eq!(
+                kinds,
+                vec!["started", "added"],
+                "bulk transitions log per media after the add"
+            );
         }
         pool.close().await;
         cleanup(&path);

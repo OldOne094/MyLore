@@ -112,7 +112,7 @@
     },
     {
       "name": "CsvMapping",
-      "shape": "title: string | null; title_original: string | null; alt_titles: string | null; content_type: string | null; default_content_type: string | null; format: string | null; pub_status: string | null; start_date: string | null; end_date: string | null; release_year: string | null; language: string | null; country: string | null; content_rating: string | null; pages: string | null; duration_min: string | null; ep_count: string | null; ch_count: string | null; synopsis: string | null; author: string | null; artist: string | null; studio: string | null; genres: string | null; tags: string | null; external_id: string | null; cover_url: string | null; banner_url: string | null; delimiter: string; separator: string"
+      "shape": "title: string | null; title_original: string | null; alt_titles: string | null; content_type: string | null; default_content_type: string | null; format: string | null; pub_status: string | null; start_date: string | null; end_date: string | null; release_year: string | null; language: string | null; country: string | null; content_rating: string | null; pages: string | null; duration_min: string | null; ep_count: string | null; ch_count: string | null; synopsis: string | null; author: string | null; artist: string | null; studio: string | null; genres: string | null; tags: string | null; external_id: string | null; cover_url: string | null; banner_url: string | null; my_status: string | null; my_rating: string | null; my_review: string | null; progress: string | null; delimiter: string; separator: string"
     },
     {
       "name": "Issue",

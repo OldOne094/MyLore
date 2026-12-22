@@ -161,19 +161,41 @@ impl Provider for MangaDexProvider {
     }
 
     async fn get_nodes(&self, provider_id: &str) -> Result<Vec<ProviderNode>, ProviderError> {
-        let data: response::FeedResponse = self
-            .client
-            .get(
-                &format!("/manga/{provider_id}/feed"),
-                &[
-                    ("translatedLanguage[]", "en"),
-                    ("limit", "500"),
-                    ("order[volume]", "asc"),
-                    ("order[chapter]", "asc"),
-                ],
-            )
-            .await?;
-        Ok(normalize::nodes(&data.data, provider_id))
+        // The feed is paginated with a 500-row max page; long series used to be
+        // cut off at 500 chapters (code-review). Page until `total` is reached
+        // (with a cap so a wrong `total` can never loop forever).
+        const PAGE_LIMIT: i64 = 500;
+        const MAX_FEED_PAGES: i64 = 20;
+        let mut chapters = Vec::new();
+        let mut offset = 0i64;
+        for _ in 0..MAX_FEED_PAGES {
+            let offset_text = offset.to_string();
+            let data: response::FeedResponse = self
+                .client
+                .get(
+                    &format!("/manga/{provider_id}/feed"),
+                    &[
+                        ("translatedLanguage[]", "en"),
+                        ("limit", "500"),
+                        ("offset", offset_text.as_str()),
+                        ("order[volume]", "asc"),
+                        ("order[chapter]", "asc"),
+                    ],
+                )
+                .await?;
+            let page_len = data.data.len() as i64;
+            let limit = data.limit.unwrap_or(PAGE_LIMIT).max(1);
+            chapters.extend(data.data);
+            offset += limit;
+            let exhausted = match data.total {
+                Some(total) => offset >= total || page_len == 0,
+                None => page_len < limit,
+            };
+            if exhausted {
+                break;
+            }
+        }
+        Ok(normalize::nodes(&chapters, provider_id))
     }
 
     async fn get_external_ids(&self, provider_id: &str) -> Result<Vec<ExternalId>, ProviderError> {
@@ -273,6 +295,35 @@ mod tests {
         assert_eq!(media.release_year, Some(1989));
         assert!(!media.people.is_empty());
         assert!(!media.external_ids.is_empty());
+    }
+
+    /// code-review: the chapter feed is paginated; a long series must not stop
+    /// at the first page.
+    #[tokio::test]
+    async fn get_nodes_pages_through_the_whole_feed() {
+        let server = MockServer::start().await;
+        let route = format!("/manga/{BERSERK}/feed");
+        Mock::given(method("GET"))
+            .and(path(route.clone()))
+            .and(query_param("offset", "0"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                r#"{"data":[{"id":"ch-1","attributes":{"volume":"1","chapter":"1"}},{"id":"ch-2","attributes":{"volume":"1","chapter":"2"}}],"limit":2,"offset":0,"total":3}"#,
+            ))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(route))
+            .and(query_param("offset", "2"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                r#"{"data":[{"id":"ch-3","attributes":{"volume":"2","chapter":"3"}}],"limit":2,"offset":2,"total":3}"#,
+            ))
+            .mount(&server)
+            .await;
+        let provider = provider_with(&server);
+        let nodes = provider.get_nodes(BERSERK).await.unwrap();
+        assert_eq!(nodes.len(), 2, "both volumes are present");
+        assert_eq!(nodes[0].children.len(), 2);
+        assert_eq!(nodes[1].children.len(), 1);
     }
 
     #[tokio::test]

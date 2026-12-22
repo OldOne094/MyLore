@@ -83,6 +83,10 @@ const MAPPING_ROWS: MappingRow[] = [
   { field: "external_id", labelKey: "import.fieldExternalId", hintKey: "import.externalIdHint" },
   { field: "cover_url", labelKey: "import.fieldCoverUrl" },
   { field: "banner_url", labelKey: "import.fieldBannerUrl" },
+  { field: "my_status", labelKey: "import.fieldMyStatus" },
+  { field: "my_rating", labelKey: "import.fieldMyRating" },
+  { field: "my_review", labelKey: "import.fieldMyReview" },
+  { field: "progress", labelKey: "import.fieldProgress" },
 ];
 
 function defaultMapping(): CsvMapping {
@@ -113,6 +117,10 @@ function defaultMapping(): CsvMapping {
     external_id: null,
     cover_url: null,
     banner_url: null,
+    my_status: null,
+    my_rating: null,
+    my_review: null,
+    progress: null,
     delimiter: ",",
     separator: ",",
   };

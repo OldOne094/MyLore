@@ -103,7 +103,7 @@ impl ImageService {
         let mut seen = std::collections::HashSet::new();
         let unique: Vec<String> = ids
             .iter()
-            .filter(|id| seen.insert(id.clone()))
+            .filter(|id| seen.insert(id.to_string()))
             .cloned()
             .collect();
         let mut views = Vec::with_capacity(unique.len());

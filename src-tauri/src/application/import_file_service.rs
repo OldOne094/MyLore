@@ -386,6 +386,63 @@ mod tests {
         cleanup_files(&path);
     }
 
+    /// code-review: the CSV mapping now carries user-state columns, so a CSV
+    /// export (status/rating/review/progress) imports that state again.
+    #[tokio::test]
+    async fn csv_commit_imports_user_state_columns() {
+        let (pool, path) = migrated_pool("import_file_csv_user_state.db").await;
+        let service = ImportFileService::new(pool.clone());
+        let mapping = CsvMapping {
+            title: Some("Title".to_string()),
+            default_content_type: Some("novel".to_string()),
+            my_status: Some("my_status".to_string()),
+            my_rating: Some("my_rating".to_string()),
+            my_review: Some("my_review".to_string()),
+            progress: Some("progress".to_string()),
+            ..CsvMapping::default()
+        };
+        let source = "Title,my_status,my_rating,my_review,progress\n\
+                      Sword of the Dawn,in_progress,9,Lovely.,12";
+        let report = service
+            .commit(ImportFileKind::Csv, source, Some(&mapping), None)
+            .await
+            .expect("commit");
+        assert_eq!(report.committed, 1);
+        assert_eq!(report.failed, 0);
+        let media_id = report.items[0].media_id.clone().unwrap();
+
+        let tracking = sqlx::query_as::<_, (String, Option<i64>)>(
+            "SELECT core_status, current_position FROM tracking WHERE media_id = ?",
+        )
+        .bind(&media_id)
+        .fetch_one(&pool)
+        .await
+        .expect("tracking");
+        assert_eq!(tracking.0, "in_progress");
+        assert_eq!(tracking.1, Some(12));
+
+        let review = sqlx::query_as::<_, (Option<i64>, String)>(
+            "SELECT rating, review FROM review WHERE media_id = ?",
+        )
+        .bind(&media_id)
+        .fetch_one(&pool)
+        .await
+        .expect("review");
+        assert_eq!(review.0, Some(9));
+        assert_eq!(review.1, "Lovely.");
+
+        let activity =
+            crate::infrastructure::repositories::activity::list_for_media(&pool, &media_id, 10)
+                .await
+                .expect("activity");
+        assert!(
+            activity.iter().any(|entry| entry.kind == "added"),
+            "an imported title logs an `added` activity for the recap"
+        );
+        pool.close().await;
+        cleanup_files(&path);
+    }
+
     #[tokio::test]
     async fn json_commit_dedups_existing_rows_as_skipped() {
         let (pool, path) = migrated_pool("import_file_json_commit.db").await;

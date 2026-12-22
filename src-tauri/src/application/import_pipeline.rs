@@ -28,6 +28,7 @@ use crate::domain::import::{
     PreviewItem, ReportItem, RowOutcome, RowStatus,
 };
 use crate::error::AppError;
+use crate::infrastructure::repositories::activity as activity_repo;
 use crate::infrastructure::repositories::asset as asset_repo;
 use crate::infrastructure::repositories::asset::AssetRecord;
 use crate::infrastructure::repositories::media as media_repo;
@@ -309,6 +310,20 @@ async fn insert_row<'e>(
 
     media_repo::insert_in_tx(tx, &record).await?;
     write_user_state(tx, &id, row, now).await?;
+    // The year-in-review recap counts `added` rows; an imported title was added
+    // to the library too (code-review).
+    activity_repo::log_in_tx(
+        tx,
+        &activity_repo::ActivityRecord {
+            id: format!("a-{}", Uuid::new_v4()),
+            media_id: Some(id.clone()),
+            node_id: None,
+            kind: "added".to_string(),
+            meta: Some("{}".to_string()),
+            created_at: now.to_string(),
+        },
+    )
+    .await?;
     Ok(id)
 }
 

@@ -443,8 +443,8 @@ mod tests {
     /// code-review: "today" must follow the caller's offset, not UTC.
     #[test]
     fn today_is_resolved_in_the_local_offset_not_utc() {
-        let late_utc = chrono::DateTime::parse_from_rfc3339("2026-08-11T23:30:00+00:00")
-            .expect("timestamp");
+        let late_utc =
+            chrono::DateTime::parse_from_rfc3339("2026-08-11T23:30:00+00:00").expect("timestamp");
         let east = chrono::FixedOffset::east_opt(2 * 3600).expect("offset");
         assert_eq!(
             local_date(late_utc.with_timezone(&east))

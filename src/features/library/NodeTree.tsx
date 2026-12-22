@@ -58,7 +58,9 @@ function stateIcon(node: ContentNode) {
 }
 
 function consumingState(contentType: string): "read" | "watched" {
-  return ["anime", "tv", "movie"].includes(contentType) ? "watched" : "read";
+  // Podcast episodes are listened to — the domain progress template counts
+  // them as `watched`, so the tree must too (code-review).
+  return ["anime", "tv", "movie", "podcast"].includes(contentType) ? "watched" : "read";
 }
 
 function flattenVisible(nodes: ContentNode[], expanded: Set<string>, depth = 0): FlatRow[] {

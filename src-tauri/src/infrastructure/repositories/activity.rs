@@ -33,6 +33,27 @@ pub async fn log(pool: &SqlitePool, a: &ActivityRecord) -> Result<(), AppError> 
     Ok(())
 }
 
+/// [`log`] inside a caller-owned transaction (import commit writes the row and
+/// its `added` activity atomically).
+pub async fn log_in_tx<'e>(
+    tx: &mut sqlx::Transaction<'e, sqlx::Sqlite>,
+    a: &ActivityRecord,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "INSERT INTO activity (id, media_id, node_id, kind, meta, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&a.id)
+    .bind(&a.media_id)
+    .bind(&a.node_id)
+    .bind(&a.kind)
+    .bind(&a.meta)
+    .bind(&a.created_at)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// Most recent entries, newest first.
 pub async fn list_recent(pool: &SqlitePool, limit: u32) -> Result<Vec<ActivityRecord>, AppError> {
     let rows = sqlx::query(

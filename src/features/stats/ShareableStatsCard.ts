@@ -9,7 +9,7 @@ interface CardData {
   stats: StatsView;
   profile: UserProfile;
   year: number;
-  topGenre?: string;
+  topType?: string;
 }
 
 const W = 800;
@@ -101,7 +101,10 @@ export async function exportStatsCard(data: CardData): Promise<void> {
     { label: "Favorites", value: String(data.stats.favorites) },
     {
       label: "Completion",
-      value: data.stats.completion_rate != null ? `${data.stats.completion_rate}%` : "—",
+      value:
+        data.stats.completion_rate != null
+          ? `${Math.round(data.stats.completion_rate * 100)}%`
+          : "—",
     },
   ];
 
@@ -127,10 +130,10 @@ export async function exportStatsCard(data: CardData): Promise<void> {
     ctx.fillText(stat.value, x, y + 32);
   });
 
-  // Top genre chip
-  if (data.topGenre) {
+  // Top content-type chip
+  if (data.topType) {
     const chipY = statsY + 170;
-    const chipText = `Top genre: ${data.topGenre}`;
+    const chipText = `Top type: ${data.topType}`;
     ctx.font = "500 14px 'Segoe UI', sans-serif";
     const tw = ctx.measureText(chipText).width;
     roundRect(ctx, padding, chipY, tw + 24, 32, 16);

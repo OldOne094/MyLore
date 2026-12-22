@@ -120,6 +120,13 @@ export function LibraryPage() {
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 
+  // A selection must not survive a filter change: bulk actions would otherwise
+  // hit rows the user can no longer see (code-review).
+  const changeFilters = (next: LibraryFilters) => {
+    setFilters(next);
+    setSelected(new Set());
+  };
+
   const queryArgs = filtersToArgs(filters, sort);
   const { data, isLoading, isError, refetch } = useMediaListQuery(queryArgs);
   const { data: facets } = useMediaFacetsQuery();
@@ -220,7 +227,7 @@ export function LibraryPage() {
         sort={sort}
         groupBy={groupBy}
         facets={facets}
-        onFiltersChange={setFilters}
+        onFiltersChange={changeFilters}
         onSortChange={setSort}
         onGroupByChange={setGroupBy}
       />
@@ -230,7 +237,7 @@ export function LibraryPage() {
           title={t("library.noResultsTitle")}
           hint={t("library.noResultsHint")}
           action={
-            <Button variant="secondary" onClick={() => setFilters(DEFAULT_FILTERS)}>
+            <Button variant="secondary" onClick={() => changeFilters(DEFAULT_FILTERS)}>
               {t("library.filtersClear")}
             </Button>
           }

@@ -98,6 +98,17 @@ pub(crate) struct Studio {
 pub(crate) struct EpisodesResponse {
     #[serde(default)]
     pub data: Vec<Episode>,
+    #[serde(default)]
+    pub pagination: Pagination,
+}
+
+/// Jikan's `pagination` wrapper (absent when the payload omits it).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub(crate) struct Pagination {
+    #[serde(default)]
+    pub last_visible_page: Option<u32>,
+    #[serde(default)]
+    pub has_next_page: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

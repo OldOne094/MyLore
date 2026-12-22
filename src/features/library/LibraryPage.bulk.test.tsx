@@ -350,4 +350,24 @@ describe("LibraryPage bulk select", () => {
       .mock.calls.filter(([command]) => command === "trash_restore");
     expect(restoreCalls).toEqual([["trash_restore", { id: "t-1" }]]);
   });
+
+  /// code-review: a selection used to survive a filter change, letting bulk
+  /// actions hit rows the user could no longer see.
+  it("clears the selection when a filter changes", async () => {
+    mockLibrary();
+    renderPage();
+    await enterSelectMode();
+
+    await userEvent.click(screen.getByRole("button", { name: "Steins;Gate" }));
+    expect(actionBar()).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Anime" }));
+
+    expect(screen.queryByRole("toolbar", { name: "Select" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Steins;Gate" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
 });

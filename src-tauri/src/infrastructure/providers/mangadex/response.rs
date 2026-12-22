@@ -26,6 +26,11 @@ pub(crate) struct MangaSingleResponse {
 #[derive(Debug, Deserialize)]
 pub(crate) struct FeedResponse {
     pub data: Vec<Chapter>,
+    /// Collection pagination: `limit` echoed, `total` overall rows.
+    #[serde(default)]
+    pub limit: Option<i64>,
+    #[serde(default)]
+    pub total: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

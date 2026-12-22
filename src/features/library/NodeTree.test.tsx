@@ -280,6 +280,19 @@ describe("NodeTree", () => {
     });
   });
 
+  /// code-review: podcast episodes are listened to and the domain counts them
+  /// as `watched`; the tree used to save them as `read`.
+  it("uses watched as the consuming state for podcast episodes", async () => {
+    mockTreeApi();
+    renderTree("podcast");
+    const checkbox = await screen.findByRole("checkbox", { name: "Mark Chapter 1 as watched" });
+    await userEvent.click(checkbox);
+    expect(invoke).toHaveBeenCalledWith("node_progress_set", {
+      nodeId: "c1",
+      nodeState: "watched",
+    });
+  });
+
   it("shows completed nodes with their state already applied", async () => {
     const tree = VOLUMES.map((volume) => ({
       ...volume,

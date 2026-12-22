@@ -137,4 +137,56 @@ describe("StatsPage", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Titles tracked")).toBeInTheDocument();
   });
+
+  /// code-review: the share card printed the completion rate as a raw fraction
+  /// (0.5%) and labelled the top content type as "Top genre".
+  it("exports the card with a percentage completion rate and a top-type chip", async () => {
+    const drawn: string[] = [];
+    const ctx = {
+      scale: vi.fn(),
+      createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      arcTo: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      arc: vi.fn(),
+      fillText: (text: string) => {
+        drawn.push(text);
+      },
+      measureText: (text: string) => ({ width: text.length * 8 }),
+      fillStyle: "",
+      font: "",
+      textBaseline: "",
+      textAlign: "",
+    };
+    const originalGetContext = HTMLCanvasElement.prototype.getContext;
+    const originalToBlob = HTMLCanvasElement.prototype.toBlob;
+    const originalClick = HTMLAnchorElement.prototype.click;
+    HTMLCanvasElement.prototype.getContext = vi.fn(
+      () => ctx,
+    ) as unknown as typeof originalGetContext;
+    HTMLCanvasElement.prototype.toBlob = vi.fn((callback: BlobCallback) => {
+      callback(new Blob(["x"], { type: "image/png" }));
+    }) as unknown as typeof originalToBlob;
+    HTMLAnchorElement.prototype.click = vi.fn() as unknown as typeof originalClick;
+    Object.defineProperty(URL, "createObjectURL", { value: () => "blob:x", configurable: true });
+    Object.defineProperty(URL, "revokeObjectURL", { value: () => {}, configurable: true });
+
+    try {
+      wrap(stats());
+      await screen.findByText("Titles tracked");
+      await userEvent.click(screen.getByRole("button", { name: "Export as image" }));
+
+      expect(drawn).toContain("50%");
+      expect(drawn).toContain("Top type: Anime");
+      expect(drawn).not.toContain("Top genre: anime");
+    } finally {
+      HTMLCanvasElement.prototype.getContext = originalGetContext;
+      HTMLCanvasElement.prototype.toBlob = originalToBlob;
+      HTMLAnchorElement.prototype.click = originalClick;
+      delete (URL as unknown as { createObjectURL?: unknown }).createObjectURL;
+      delete (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL;
+    }
+  });
 });

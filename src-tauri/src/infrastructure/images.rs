@@ -348,15 +348,16 @@ mod tests {
     #[tokio::test]
     async fn fetch_times_out_a_stalled_response() {
         let server = MockServer::start().await;
-        Mock::given(method("GET")).respond_with(
-            ResponseTemplate::new(200)
-                .set_delay(Duration::from_millis(400))
-                .set_body_bytes(
-                    b"slow-image-body-000000000000000000000000000000000000000000000000000",
-                ),
-        )
-        .mount(&server)
-        .await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(400))
+                    .set_body_bytes(
+                        b"slow-image-body-000000000000000000000000000000000000000000000000000",
+                    ),
+            )
+            .mount(&server)
+            .await;
         let http = reqwest::Client::builder()
             .user_agent(APP_USER_AGENT)
             .timeout(Duration::from_millis(60))
@@ -375,13 +376,14 @@ mod tests {
     #[tokio::test]
     async fn fetch_refuses_a_body_over_the_size_cap() {
         let server = MockServer::start().await;
-        Mock::given(method("GET")).respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("content-type", "image/png")
-                .set_body_bytes(vec![7u8; 512]),
-        )
-        .mount(&server)
-        .await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "image/png")
+                    .set_body_bytes(vec![7u8; 512]),
+            )
+            .mount(&server)
+            .await;
         let client = ImageClient::with_max_bytes(
             reqwest::Client::builder()
                 .user_agent(APP_USER_AGENT)
@@ -399,13 +401,12 @@ mod tests {
     #[tokio::test]
     async fn fetch_accepts_a_body_under_the_size_cap() {
         let server = MockServer::start().await;
-        Mock::given(method("GET")).respond_with(
-            ResponseTemplate::new(200).set_body_bytes(
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(
                 b"small-image-body-0000000000000000000000000000000000000000000000000000000000",
-            ),
-        )
-        .mount(&server)
-        .await;
+            ))
+            .mount(&server)
+            .await;
         let client = ImageClient::with_max_bytes(
             reqwest::Client::builder()
                 .user_agent(APP_USER_AGENT)

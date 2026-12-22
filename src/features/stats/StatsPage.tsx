@@ -112,7 +112,11 @@ export function StatsPage() {
         stats,
         profile,
         year: new Date().getFullYear(),
-        topGenre: stats.content_type_counts[0]?.key,
+        topType: stats.content_type_counts[0]
+          ? t(`contentType.${stats.content_type_counts[0].key}`, {
+              defaultValue: stats.content_type_counts[0].key,
+            })
+          : undefined,
       });
       toast.success({ title: t("stats.exportSuccess") });
     } catch {

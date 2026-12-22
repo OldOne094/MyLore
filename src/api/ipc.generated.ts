@@ -238,6 +238,10 @@ export interface CsvMapping {
   external_id: string | null;
   cover_url: string | null;
   banner_url: string | null;
+  my_status: string | null;
+  my_rating: string | null;
+  my_review: string | null;
+  progress: string | null;
   delimiter: string;
   separator: string;
 }
