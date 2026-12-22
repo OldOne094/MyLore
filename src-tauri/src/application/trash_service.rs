@@ -285,6 +285,13 @@ impl TrashService {
             serde_json::from_str(&row.payload)?;
         let duplicate_id = payload.media.id.clone();
 
+        // Undo the survivor's fold first: it releases the duplicate's provider
+        // ids so re-creating the duplicate cannot collide on (provider, ext_id)
+        // (code-review #9). Legacy rows without a snapshot keep the old path.
+        if let Some(before) = &payload.survivor_before {
+            media::update(&self.pool, before).await?;
+        }
+
         // Re-create the duplicate exactly as it was before the merge.
         media::create(&self.pool, &payload.media).await?;
 
@@ -307,6 +314,10 @@ impl TrashService {
                 .bind(&payload.survivor_id)
                 .execute(&self.pool)
                 .await?;
+        } else if let Some(review) = &payload.duplicate_review {
+            // Both sides had one: the duplicate's own is recreated from the
+            // undo image (it is not on the survivor to move back).
+            review::upsert(&self.pool, review).await?;
         }
         if payload.moved_tracking {
             sqlx::query("UPDATE tracking SET media_id = ? WHERE media_id = ?")
@@ -314,6 +325,8 @@ impl TrashService {
                 .bind(&payload.survivor_id)
                 .execute(&self.pool)
                 .await?;
+        } else if let Some(tracking) = &payload.duplicate_tracking {
+            tracking::upsert_tracking(&self.pool, tracking).await?;
         }
 
         // Collection memberships are re-added additively: memberships the

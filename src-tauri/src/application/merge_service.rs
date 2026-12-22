@@ -25,6 +25,7 @@ use uuid::Uuid;
 use crate::domain::normalize::fold_title;
 use crate::error::AppError;
 use crate::infrastructure::repositories::media::{self, AltTitle, MediaRecord};
+use crate::infrastructure::repositories::{review, tracking};
 
 /// A field where survivor and duplicate carry different non-empty values.
 #[derive(Debug, Clone, Serialize)]
@@ -65,6 +66,17 @@ pub struct MergeTrashPayload {
     pub moved_review: bool,
     pub moved_tracking: bool,
     pub collection_ids: Vec<String>,
+    /// The survivor as it was *before* the fold, so undo can release the
+    /// duplicate's provider ids and absorbed fields (code-review #9). Absent
+    /// on rows written before this field existed.
+    #[serde(default)]
+    pub survivor_before: Option<MediaRecord>,
+    /// The duplicate's own review/tracking when the survivor already had one
+    /// (they are not moved, so undo must recreate them).
+    #[serde(default)]
+    pub duplicate_review: Option<review::ReviewRecord>,
+    #[serde(default)]
+    pub duplicate_tracking: Option<tracking::TrackingRecord>,
 }
 
 /// Merge use-cases.
@@ -131,9 +143,12 @@ impl MergeService {
         let moved_tracking = !exists(&self.pool, "tracking", survivor_id).await?
             && exists(&self.pool, "tracking", duplicate_id).await?;
         let collection_ids = collection_ids_of(&self.pool, duplicate_id).await?;
+        let duplicate_review = review::get(&self.pool, duplicate_id).await?;
+        let duplicate_tracking = tracking::get_tracking(&self.pool, duplicate_id).await?;
 
-        // 1. Undo image first: from here on every failure is recoverable by
-        //    restoring this trash entry.
+        // 1. Undo image and every mutation share one transaction: a failed merge
+        //    leaves no stray trash row and no half-folded survivor
+        //    (code-review #9).
         let payload = MergeTrashPayload {
             survivor_id: survivor.id.clone(),
             media: duplicate.clone(),
@@ -141,39 +156,40 @@ impl MergeService {
             moved_review,
             moved_tracking,
             collection_ids: collection_ids.clone(),
+            survivor_before: Some(survivor.clone()),
+            duplicate_review,
+            duplicate_tracking,
         };
         let trash_id = format!("t-{}", Uuid::new_v4());
-        crate::infrastructure::repositories::trash::insert(
-            &self.pool,
-            &trash_id,
-            "merge",
-            &serde_json::to_string(&payload)?,
-            &Utc::now().to_rfc3339(),
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO trash (id, kind, payload, deleted_at, restored) \
+             VALUES (?, 'merge', ?, ?, 0)",
         )
+        .bind(&trash_id)
+        .bind(serde_json::to_string(&payload)?)
+        .bind(Utc::now().to_rfc3339())
+        .execute(&mut *tx)
         .await?;
 
-        // 2. Fold the duplicate into the survivor.
-        let (merged, _) = merge_records(&survivor, &duplicate);
-        media::update(&self.pool, &merged).await?;
-
-        // 3. Re-key the duplicate's rows onto the survivor.
+        // 2. Re-key the duplicate's rows onto the survivor while it still exists.
         sqlx::query("UPDATE content_node SET media_id = ? WHERE media_id = ?")
             .bind(survivor_id)
             .bind(duplicate_id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
         if moved_review {
             sqlx::query("UPDATE review SET media_id = ? WHERE media_id = ?")
                 .bind(survivor_id)
                 .bind(duplicate_id)
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await?;
         }
         if moved_tracking {
             sqlx::query("UPDATE tracking SET media_id = ? WHERE media_id = ?")
                 .bind(survivor_id)
                 .bind(duplicate_id)
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await?;
         }
         for collection_id in &collection_ids {
@@ -184,12 +200,21 @@ impl MergeService {
             .bind(collection_id)
             .bind(survivor_id)
             .bind(&survivor.created_at)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
         }
 
-        // 4. Delete the duplicate; whatever it still owns cascades away.
-        media::delete(&self.pool, duplicate_id).await?;
+        // 3. Delete the duplicate first: that frees its provider ids so the
+        //    survivor can absorb them without tripping (provider, ext_id).
+        sqlx::query("DELETE FROM media WHERE id = ?")
+            .bind(duplicate_id)
+            .execute(&mut *tx)
+            .await?;
+
+        // 4. Fold the duplicate's fields into the survivor.
+        let (merged, _) = merge_records(&survivor, &duplicate);
+        media::update_in_tx(&mut tx, &merged).await?;
+        tx.commit().await?;
 
         Ok(MergeResult { trash_id })
     }
@@ -739,6 +764,169 @@ mod tests {
         assert!(service.plan(&survivor, "m-missing").await.is_err());
         let entries = trash::list(&pool).await.expect("trash untouched");
         assert!(entries.is_empty());
+
+        pool.close().await;
+    }
+
+    /// code-review #9: the duplicate's provider id used to collide with the
+    /// survivor's insert while the duplicate row still owned it.
+    #[tokio::test]
+    async fn apply_absorbs_a_duplicate_provider_id_and_undo_releases_it() {
+        let (pool, _path) = migrated_pool("merge_ext_id.db").await;
+        let service = MergeService::new(pool.clone());
+        let trash_service = TrashService::new(pool.clone());
+        let (survivor, duplicate) = seed_pair(&pool).await;
+        sqlx::query(
+            "INSERT INTO media_external_id (media_id, provider, ext_id) VALUES (?, 'anilist', '42')",
+        )
+        .bind(&duplicate)
+        .execute(&pool)
+        .await
+        .expect("seed duplicate external id");
+
+        let result = service
+            .apply(&survivor, &duplicate)
+            .await
+            .expect("the survivor absorbs the provider id");
+
+        let merged = crate::infrastructure::repositories::media::get(&pool, &survivor)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            merged
+                .external_ids
+                .iter()
+                .any(|e| e.provider == "anilist" && e.ext_id == "42"),
+            "the survivor owns the provider id"
+        );
+        assert!(
+            crate::infrastructure::repositories::media::get(&pool, &duplicate)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // Undo: the survivor releases the id (its pre-merge snapshot) so the
+        // duplicate can take it back without colliding.
+        trash_service
+            .restore_media(&result.trash_id)
+            .await
+            .expect("undo");
+        let restored = crate::infrastructure::repositories::media::get(&pool, &duplicate)
+            .await
+            .unwrap()
+            .expect("duplicate re-created");
+        assert!(restored
+            .external_ids
+            .iter()
+            .any(|e| e.provider == "anilist" && e.ext_id == "42"));
+        let survivor_after = crate::infrastructure::repositories::media::get(&pool, &survivor)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(survivor_after.external_ids.is_empty());
+
+        pool.close().await;
+    }
+
+    /// code-review #9: when both sides had a review/tracking, the duplicate's
+    /// used to vanish with no undo. The survivor keeps its own, and undo
+    /// recreates the duplicate's from the trash payload.
+    #[tokio::test]
+    async fn undo_restores_the_duplicates_review_and_tracking_when_both_sides_had_them() {
+        let (pool, _path) = migrated_pool("merge_both_sides.db").await;
+        let service = MergeService::new(pool.clone());
+        let trash_service = TrashService::new(pool.clone());
+        let (survivor, duplicate) = seed_pair(&pool).await;
+        sqlx::query(
+            "INSERT INTO review (media_id, rating, created_at, updated_at) VALUES (?, 5, '2026-01-01', '2026-01-01')",
+        )
+        .bind(&survivor)
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (id, status) in [(&survivor, "in_progress"), (&duplicate, "completed")] {
+            sqlx::query(
+                "INSERT INTO tracking (media_id, core_status, updated_at) VALUES (?, ?, '2026-01-01')",
+            )
+            .bind(id)
+            .bind(status)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let result = service.apply(&survivor, &duplicate).await.expect("apply");
+        let survivor_review = crate::infrastructure::repositories::review::get(&pool, &survivor)
+            .await
+            .unwrap()
+            .expect("survivor review");
+        assert_eq!(
+            survivor_review.rating,
+            Some(5),
+            "survivor keeps its own review"
+        );
+
+        trash_service
+            .restore_media(&result.trash_id)
+            .await
+            .expect("undo");
+        let duplicate_review = crate::infrastructure::repositories::review::get(&pool, &duplicate)
+            .await
+            .unwrap()
+            .expect("the duplicate's review comes back");
+        assert_eq!(duplicate_review.rating, Some(8));
+        let duplicate_tracking =
+            crate::infrastructure::repositories::tracking::get_tracking(&pool, &duplicate)
+                .await
+                .unwrap()
+                .expect("the duplicate's tracking comes back");
+        assert_eq!(duplicate_tracking.core_status, "completed");
+
+        pool.close().await;
+    }
+
+    /// code-review #9: every step is one transaction — a failure after the undo
+    /// image is staged must leave no stray trash row and an unchanged library.
+    #[tokio::test]
+    async fn a_failed_merge_rolls_back_the_trash_row_and_leaves_data_unchanged() {
+        let (pool, _path) = migrated_pool("merge_atomic.db").await;
+        let service = MergeService::new(pool.clone());
+        let (survivor, duplicate) = seed_pair(&pool).await;
+        sqlx::query(&format!(
+            "CREATE TRIGGER fail_merge BEFORE UPDATE ON media WHEN NEW.id = '{survivor}' \
+             BEGIN SELECT RAISE(ABORT, 'boom'); END"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert!(service.apply(&survivor, &duplicate).await.is_err());
+
+        assert!(
+            trash::list(&pool).await.unwrap().is_empty(),
+            "no stray undo row after a failed merge"
+        );
+        let survivor_row = crate::infrastructure::repositories::media::get(&pool, &survivor)
+            .await
+            .unwrap()
+            .expect("survivor still exists");
+        assert_eq!(survivor_row.pages, None, "survivor was not folded");
+        assert!(
+            crate::infrastructure::repositories::media::get(&pool, &duplicate)
+                .await
+                .unwrap()
+                .is_some(),
+            "duplicate still exists"
+        );
+        let (nodes,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM content_node WHERE media_id = ?")
+                .bind(&duplicate)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(nodes, 1, "the duplicate's node was not re-keyed");
 
         pool.close().await;
     }

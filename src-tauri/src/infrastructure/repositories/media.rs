@@ -292,7 +292,17 @@ async fn insert_media_row<'e>(
 /// contain every link set; sets are rewritten wholesale.
 pub async fn update(pool: &SqlitePool, media: &MediaRecord) -> Result<(), AppError> {
     let mut tx = pool.begin().await?;
+    update_in_tx(&mut tx, media).await?;
+    tx.commit().await?;
+    Ok(())
+}
 
+/// [`update`] inside a caller-owned transaction (MISSION-178: the merge updates
+/// the survivor and deletes the duplicate atomically).
+pub async fn update_in_tx<'e>(
+    tx: &mut sqlx::Transaction<'e, sqlx::Sqlite>,
+    media: &MediaRecord,
+) -> Result<(), AppError> {
     sqlx::query(
         "UPDATE media SET
            content_type = ?, format = ?, title_main = ?, title_original = ?, synopsis = ?,
@@ -325,7 +335,7 @@ pub async fn update(pool: &SqlitePool, media: &MediaRecord) -> Result<(), AppErr
     .bind(&media.metadata_refreshed_at)
     .bind(&media.updated_at)
     .bind(&media.id)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
 
     for sql in [
@@ -336,12 +346,10 @@ pub async fn update(pool: &SqlitePool, media: &MediaRecord) -> Result<(), AppErr
         "DELETE FROM media_external_id WHERE media_id = ?",
         "DELETE FROM media_relation WHERE from_id = ?",
     ] {
-        sqlx::query(sql).bind(&media.id).execute(&mut *tx).await?;
+        sqlx::query(sql).bind(&media.id).execute(&mut **tx).await?;
     }
 
-    insert_links(&mut tx, media).await?;
-
-    tx.commit().await?;
+    insert_links(tx, media).await?;
     Ok(())
 }
 
