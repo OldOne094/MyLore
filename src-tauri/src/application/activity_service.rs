@@ -64,3 +64,9 @@ pub async fn log_reviewed(pool: &SqlitePool, media_id: &str, rating: Option<i64>
     let meta = serde_json::json!({ "rating": rating });
     log_tracking(pool, media_id, None, "reviewed", &meta).await;
 }
+
+/// Log a title being added to the library (`added`). The year-in-review recap
+/// counts these, and nothing wrote the kind before (code-review).
+pub async fn log_added(pool: &SqlitePool, media_id: &str) {
+    log_tracking(pool, media_id, None, "added", &serde_json::json!({})).await;
+}

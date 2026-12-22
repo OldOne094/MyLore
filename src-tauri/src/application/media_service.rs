@@ -181,6 +181,7 @@ impl MediaService {
         media.validate()?;
         let record = to_record(&media);
         crate::infrastructure::repositories::media::create(&self.pool, &record).await?;
+        crate::application::activity_service::log_added(&self.pool, media.id.as_str()).await;
         Ok(media.id)
     }
 
@@ -552,6 +553,26 @@ mod tests {
             .expect("get")
             .expect("stored");
         assert_eq!(stored.genres, vec!["fantasy".to_string()]);
+    }
+
+    /// code-review: the year-in-review recap counts `added` activity rows, but
+    /// nothing ever wrote that kind. Creating a title must log one.
+    #[tokio::test]
+    async fn add_media_logs_an_added_activity() {
+        let (pool, _path) = migrated_pool("media_service_added_activity.db").await;
+        let service = MediaService::new(pool.clone());
+
+        let id = service.add_media(input()).await.expect("add media");
+        let entries = crate::infrastructure::repositories::activity::list_for_media(
+            &pool,
+            id.as_str(),
+            10,
+        )
+        .await
+        .expect("list activity");
+        assert_eq!(entries.len(), 1, "an activity row was written");
+        assert_eq!(entries[0].kind, "added");
+        assert_eq!(entries[0].media_id.as_deref(), Some(id.as_str()));
     }
 
     #[tokio::test]

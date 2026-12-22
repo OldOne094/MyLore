@@ -754,17 +754,19 @@ fn parse_core_status(value: Option<&str>, issues: &mut Vec<Issue>) -> Option<Cor
     }
 }
 
-/// A user rating normalized to the 0–10 integer scale. Non-integers and
-/// out-of-range values degrade to a warning and `None`.
+/// A user rating normalized to the 1–10 integer scale (the review table's
+/// CHECK constraint); 0, non-integers and out-of-range values degrade to a
+/// warning and `None` — a 0 used to pass validation and then fail the row's
+/// insert (code-review).
 fn parse_rating(value: Option<&str>, issues: &mut Vec<Issue>) -> Option<i64> {
     match clean_opt(value) {
         None => None,
-        Some(value) => match value.parse::<i64>().ok().filter(|n| (0..=10).contains(n)) {
+        Some(value) => match value.parse::<i64>().ok().filter(|n| (1..=10).contains(n)) {
             Some(rating) => Some(rating),
             None => {
                 issues.push(warn(
                     "my_rating",
-                    format!("rating {value:?} is not a 0–10 integer; dropped"),
+                    format!("rating {value:?} is not a 1–10 integer; dropped"),
                 ));
                 None
             }
@@ -1195,6 +1197,17 @@ mod tests {
                 "expected a warning for {field}"
             );
         }
+    }
+
+    /// code-review: rating 0 passed the importer but the review table checks
+    /// 1–10, so the row then failed its insert. 0 must degrade with a warning.
+    #[test]
+    fn rating_zero_is_dropped_with_a_warning() {
+        let mut list = item("Sword");
+        list.my_rating = Some("0".to_string());
+        let (row, warnings) = normalize(&list).expect("valid row");
+        assert_eq!(row.my_rating, None);
+        assert!(warnings.iter().any(|i| i.field == "my_rating"));
     }
 
     #[test]

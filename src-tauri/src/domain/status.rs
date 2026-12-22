@@ -82,7 +82,11 @@ pub fn can_transition(from: CoreStatus, to: CoreStatus) -> bool {
 ///   - entering InProgress/Repeat stamps `started_at` when absent,
 ///   - entering Completed/Dropped stamps `finished_at` when absent,
 ///   - leaving a terminal bucket clears `finished_at` (reversible),
-///   - entering Repeat increments `repeat_count`; leaving Repeat resets it.
+///   - entering Repeat increments `repeat_count`; leaving Repeat resets it —
+///     **intended**: the counter describes one consecutive re-read/re-watch
+///     run, so starting a fresh cycle (in-progress/completed) begins at zero
+///     again (confirmed by the 2026-12-20 review as a deliberate rule, not a
+///     bug; pinned by `repeat_count_increments_on_entry_and_resets_on_exit`).
 ///
 /// The result is re-validated, so a transition can never produce an invalid
 /// record.

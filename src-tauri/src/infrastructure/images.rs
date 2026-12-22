@@ -8,6 +8,7 @@
 //! app data dir (`images/`) and saves bytes atomically (temp + rename).
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::domain::provider::error::ProviderError;
 
@@ -17,6 +18,13 @@ pub const APP_USER_AGENT: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (local-first media tracker)"
 );
+
+/// How long a cover/banner download may take before it is abandoned
+/// (code-review: image fetch had no timeout).
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// Cap on an image body; real cover art is far below this, and an endless or
+/// hostile response must never balloon the cache (code-review).
+pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 
 /// A successfully downloaded image body.
 #[derive(Debug, Clone)]
@@ -40,6 +48,7 @@ pub enum ImageError {
 #[derive(Clone)]
 pub struct ImageClient {
     http: reqwest::Client,
+    max_bytes: usize,
 }
 
 impl Default for ImageClient {
@@ -52,14 +61,26 @@ impl ImageClient {
     pub fn new() -> Self {
         let http = reqwest::Client::builder()
             .user_agent(APP_USER_AGENT)
+            .timeout(REQUEST_TIMEOUT)
             .build()
             .expect("reqwest client builds");
-        Self { http }
+        Self {
+            http,
+            max_bytes: MAX_IMAGE_BYTES,
+        }
     }
 
     /// Test hook: build from an injected client.
     pub fn with_client(http: reqwest::Client) -> Self {
-        Self { http }
+        Self {
+            http,
+            max_bytes: MAX_IMAGE_BYTES,
+        }
+    }
+
+    /// Test hook: same as [`with_client`](Self::with_client) with a byte cap.
+    pub fn with_max_bytes(http: reqwest::Client, max_bytes: usize) -> Self {
+        Self { http, max_bytes }
     }
 
     /// GET `url`. 200 → the body + content type + etag; 404/410 → `NotFound`
@@ -95,11 +116,29 @@ impl ImageClient {
             .map(|value| value.split(';').next().unwrap_or(value).trim().to_string())
             .unwrap_or_else(|| "application/octet-stream".to_string());
 
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|e| ImageError::Transient(format!("body read failed: {e}")))?
-            .to_vec();
+        if let Some(length) = response.content_length() {
+            if length > self.max_bytes as u64 {
+                return Err(ImageError::Transient(format!(
+                    "image body too large ({length} bytes)"
+                )));
+            }
+        }
+        let mut response = response;
+        let mut bytes = Vec::new();
+        loop {
+            let chunk = response
+                .chunk()
+                .await
+                .map_err(|e| ImageError::Transient(format!("body read failed: {e}")))?;
+            let Some(chunk) = chunk else { break };
+            if bytes.len() + chunk.len() > self.max_bytes {
+                return Err(ImageError::Transient(format!(
+                    "image body exceeds the {} byte limit",
+                    self.max_bytes
+                )));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
 
         if bytes.is_empty() {
             return Err(ImageError::Transient("empty image body".to_string()));
@@ -303,6 +342,82 @@ mod tests {
             matches!(result, Err(ImageError::Transient(_))),
             "connection failure must be transient"
         );
+    }
+
+    /// code-review: an image request must not hang forever.
+    #[tokio::test]
+    async fn fetch_times_out_a_stalled_response() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(400))
+                .set_body_bytes(
+                    b"slow-image-body-000000000000000000000000000000000000000000000000000",
+                ),
+        )
+        .mount(&server)
+        .await;
+        let http = reqwest::Client::builder()
+            .user_agent(APP_USER_AGENT)
+            .timeout(Duration::from_millis(60))
+            .build()
+            .expect("client builds");
+        let result = ImageClient::with_client(http)
+            .fetch(&format!("{}/slow.jpg", server.uri()))
+            .await;
+        assert!(
+            matches!(result, Err(ImageError::Transient(_))),
+            "a stalled response must fail as transient instead of hanging"
+        );
+    }
+
+    /// code-review: a body beyond the cap must be refused, not buffered.
+    #[tokio::test]
+    async fn fetch_refuses_a_body_over_the_size_cap() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/png")
+                .set_body_bytes(vec![7u8; 512]),
+        )
+        .mount(&server)
+        .await;
+        let client = ImageClient::with_max_bytes(
+            reqwest::Client::builder()
+                .user_agent(APP_USER_AGENT)
+                .build()
+                .expect("client builds"),
+            128,
+        );
+        let result = client.fetch(&format!("{}/big.png", server.uri())).await;
+        assert!(
+            matches!(result, Err(ImageError::Transient(_))),
+            "a too-large body must be refused"
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_accepts_a_body_under_the_size_cap() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).respond_with(
+            ResponseTemplate::new(200).set_body_bytes(
+                b"small-image-body-0000000000000000000000000000000000000000000000000000000000",
+            ),
+        )
+        .mount(&server)
+        .await;
+        let client = ImageClient::with_max_bytes(
+            reqwest::Client::builder()
+                .user_agent(APP_USER_AGENT)
+                .build()
+                .expect("client builds"),
+            128,
+        );
+        let image = client
+            .fetch(&format!("{}/small.png", server.uri()))
+            .await
+            .expect("under the cap");
+        assert!(!image.bytes.is_empty());
     }
 
     #[test]

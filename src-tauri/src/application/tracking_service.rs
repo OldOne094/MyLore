@@ -15,7 +15,7 @@
 
 use std::str::FromStr;
 
-use chrono::Utc;
+use chrono::{Local, Utc};
 use sqlx::SqlitePool;
 
 use crate::application::activity_service::log_status_transition;
@@ -44,6 +44,17 @@ pub struct TrackingView {
     /// media has no countable nodes. Drives the DNF-with-progress display.
     pub progress: Option<ProgressSummary>,
     pub updated_at: String,
+}
+
+/// The calendar date of `now` in its own offset (code-review: "today" was taken
+/// in UTC, so an evening action could stamp the wrong day for the user).
+fn local_date(now: chrono::DateTime<chrono::FixedOffset>) -> Result<DateOnly, AppError> {
+    DateOnly::new(now.format("%Y-%m-%d").to_string()).map_err(AppError::from)
+}
+
+/// The user's local calendar date.
+fn today_local() -> Result<DateOnly, AppError> {
+    local_date(Local::now().fixed_offset())
 }
 
 /// Tracking use-cases for a single media.
@@ -83,7 +94,7 @@ impl TrackingService {
             )));
         }
         let to = CoreStatus::from_str(core_status)?;
-        let today = DateOnly::new(Utc::now().format("%Y-%m-%d").to_string())?;
+        let today = today_local()?;
         let updated_at = Utc::now().to_rfc3339();
         let existing = tracking::get_tracking(&self.pool, media_id.as_str()).await?;
         let current = existing_to_domain(existing, &media_id, &updated_at)?;
@@ -174,7 +185,7 @@ impl TrackingService {
             return Ok(None); // manual statuses are never auto-overridden
         }
 
-        let today = DateOnly::new(Utc::now().format("%Y-%m-%d").to_string())?;
+        let today = today_local()?;
         let next = apply_transition(&current, suggestion, &today)
             .map_err(|err| AppError::validation(format!("{}: {}", media_id.as_str(), err)))?;
         let mut next = next;
@@ -427,6 +438,25 @@ mod tests {
         node::create(pool, &sample_node("c3", "m-1", Some("v2"), "chapter", 1))
             .await
             .expect("create c3");
+    }
+
+    /// code-review: "today" must follow the caller's offset, not UTC.
+    #[test]
+    fn today_is_resolved_in_the_local_offset_not_utc() {
+        let late_utc = chrono::DateTime::parse_from_rfc3339("2026-08-11T23:30:00+00:00")
+            .expect("timestamp");
+        let east = chrono::FixedOffset::east_opt(2 * 3600).expect("offset");
+        assert_eq!(
+            local_date(late_utc.with_timezone(&east))
+                .expect("local date")
+                .as_str(),
+            "2026-08-12",
+            "a UTC evening is already the next day in the user's timezone"
+        );
+        assert_eq!(
+            local_date(late_utc).expect("utc date").as_str(),
+            "2026-08-11"
+        );
     }
 
     #[tokio::test]

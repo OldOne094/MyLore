@@ -29,6 +29,9 @@ use crate::infrastructure::repositories::media::MediaRecord;
 
 /// How long a `failed` asset must wait before a resolve retries it.
 pub const FAILED_RETRY_COOLDOWN: Duration = Duration::from_secs(60 * 60);
+/// How many cover/banner downloads `resolve_many` keeps in flight at once
+/// (code-review: a grid's assets used to download one after another).
+const RESOLVE_CONCURRENCY: usize = 6;
 
 /// Cache-policy timestamps older than now trigger a retry of a `failed` asset.
 fn now_rfc3339() -> String {
@@ -66,6 +69,7 @@ impl From<AssetRecord> for AssetView {
 }
 
 /// The image download/cache pipeline.
+#[derive(Clone)]
 pub struct ImageService {
     pool: SqlitePool,
     client: ImageClient,
@@ -92,16 +96,31 @@ impl ImageService {
         Ok(view)
     }
 
-    /// Resolve many assets (deduped). Unlike `resolve`, unknown ids are skipped
-    /// so the batch never fails on a stale media reference.
+    /// Resolve many assets (deduped, downloads bounded-concurrent and kept in
+    /// input order). Unlike `resolve`, unknown ids are skipped so the batch
+    /// never fails on a stale media reference.
     pub async fn resolve_many(&self, ids: &[String]) -> Result<Vec<AssetView>, AppError> {
         let mut seen = std::collections::HashSet::new();
-        let unique: Vec<&String> = ids.iter().filter(|id| seen.insert(id.as_str())).collect();
+        let unique: Vec<String> = ids
+            .iter()
+            .filter(|id| seen.insert(id.clone()))
+            .cloned()
+            .collect();
         let mut views = Vec::with_capacity(unique.len());
-        for id in unique {
-            if let Ok(view) = self.resolve(id).await {
-                views.push(view);
+        for chunk in unique.chunks(RESOLVE_CONCURRENCY) {
+            let mut set = tokio::task::JoinSet::new();
+            for (index, id) in chunk.iter().enumerate() {
+                let service = self.clone();
+                let id = id.clone();
+                set.spawn(async move { (index, service.resolve(&id).await) });
             }
+            let mut ordered: Vec<Option<AssetView>> = vec![None; chunk.len()];
+            while let Some(joined) = set.join_next().await {
+                if let Ok((index, Ok(view))) = joined {
+                    ordered[index] = Some(view);
+                }
+            }
+            views.extend(ordered.into_iter().flatten());
         }
         Ok(views)
     }
@@ -612,6 +631,47 @@ mod tests {
             .expect("batch");
         assert_eq!(views.len(), 1, "deduped and skipped unknown");
         assert_eq!(views[0].status, "cached");
+        h.pool.close().await;
+        cleanup_files(&h.db_path);
+    }
+
+    /// code-review: a batch downloads assets concurrently (bounded) instead of
+    /// one full round-trip after another, while keeping input order.
+    #[tokio::test]
+    async fn resolve_many_downloads_concurrently_and_keeps_order() {
+        let h = Harness::new("concurrent.db").await;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_millis(400))
+                    .insert_header("content-type", "image/jpeg")
+                    .set_body_bytes(
+                        b"fake-jpeg-image-body-0000000000000000000000000000000000000000000000",
+                    ),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+        h.insert("a-1", "remote", Some(&format!("{}/a-1.jpg", server.uri())))
+            .await;
+        h.insert("a-2", "remote", Some(&format!("{}/a-2.jpg", server.uri())))
+            .await;
+
+        let started = std::time::Instant::now();
+        let views = h
+            .service
+            .resolve_many(&["a-2".into(), "a-1".into()])
+            .await
+            .expect("batch");
+        assert_eq!(views.len(), 2);
+        assert_eq!(views[0].id, "a-2", "input order kept");
+        assert_eq!(views[1].id, "a-1", "input order kept");
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(700),
+            "two 400 ms downloads must overlap (serial would take >= 800 ms), took {:?}",
+            started.elapsed()
+        );
         h.pool.close().await;
         cleanup_files(&h.db_path);
     }
