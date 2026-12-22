@@ -8,7 +8,9 @@
 //! rebuild). The token never touches the frontend or logs.
 
 use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use tauri::{AppHandle, Emitter};
@@ -64,13 +66,75 @@ fn client_secret() -> Result<&'static str, AppError> {
 pub const REDIRECT_URI: &str = "http://127.0.0.1:24110/auth/anilist/callback";
 /// Authorize entry point (implicit-free; we exchange a code server-side).
 pub const AUTHORIZE_URL: &str = "https://anilist.co/api/v2/oauth/authorize";
-/// Token exchange endpoint.
-pub const TOKEN_URL: &str = "https://anilist.co/api/v1/oauth/token";
+/// Token exchange endpoint. AniList's token route lives under v2; the v1 path
+/// answers 404 (code-review #6).
+pub const TOKEN_URL: &str = "https://anilist.co/api/v2/oauth/token";
 /// Event emitted to the frontend when the flow finishes either way.
 pub const OAUTH_EVENT: &str = "anilist-oauth";
+/// How long the browser sign-in may take before the loopback listener gives up
+/// and releases port 24110.
+const CALLBACK_TIMEOUT: Duration = Duration::from_secs(180);
+/// Cap on the request head read from the browser (a body is never needed).
+const MAX_REQUEST_HEAD: usize = 16 * 1024;
+
+/// Accept one browser callback, polling until `timeout`. Returns `Ok(None)` when
+/// nobody came back (the user closed the tab) so the listener can be dropped
+/// instead of holding port 24110 forever (code-review #6).
+fn accept_within(listener: &TcpListener, timeout: Duration) -> std::io::Result<Option<TcpStream>> {
+    listener.set_nonblocking(true)?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                return Ok(Some(stream));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Ok(None);
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn head_complete(buffer: &[u8]) -> bool {
+    buffer.windows(4).any(|window| window == b"\r\n\r\n")
+}
+
+/// Read a browser request only up to the end of its headers. Browsers keep the
+/// connection open, so waiting for EOF (`read_to_string`) stalls until timeout
+/// and can throw away the request line — the old fallback cleared its buffer
+/// (code-review #6). Whatever arrived before an error is kept.
+fn read_request_head<R: Read>(reader: &mut R, max: usize) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while out.len() < max && !head_complete(&out) {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&chunk[..n]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break, // a read timeout with a partial head: use what arrived
+        }
+    }
+    match out.windows(4).position(|window| window == b"\r\n\r\n") {
+        Some(end) => out.truncate(end + 4),
+        None => out.truncate(max),
+    }
+    Ok(out)
+}
 
 /// Extract `code` and `state` from a callback request target (`/path?query`).
+/// Accepts a full request line ("GET /path?q HTTP/1.1") too — the HTTP version
+/// must not leak into the state and break the state check (code-review #6).
 fn extract_code_state(target: &str) -> Option<(String, String)> {
+    let target = target
+        .split_whitespace()
+        .nth(1)
+        .filter(|piece| piece.starts_with('/'))
+        .unwrap_or(target);
     let query = target.split('?').nth(1)?;
     let mut code = None;
     let mut state = None;
@@ -91,7 +155,10 @@ async fn exchange_code(code: &str) -> Result<String, AppError> {
     struct TokenResponse {
         access_token: String,
     }
-    let http = reqwest::Client::new();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| AppError::internal(format!("anilist token client failed: {e}")))?;
     let response = http
         .post(TOKEN_URL)
         .json(&json!({
@@ -127,7 +194,7 @@ pub fn start(app: AppHandle, settings: Arc<ProviderSettingsService>) -> Result<(
     );
 
     // Bind before opening the browser: the redirect must have somewhere to go.
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 24110))
+    let listener = TcpListener::bind(("127.0.0.1", 24110))
         .map_err(|e| AppError::internal(format!("loopback port 24110 unavailable: {e}")))?;
 
     app.opener()
@@ -144,21 +211,16 @@ pub fn start(app: AppHandle, settings: Arc<ProviderSettingsService>) -> Result<(
             let _ = app_for_task.emit(OAUTH_EVENT, payload);
         };
 
-        // One shot: accept until a plausible callback arrives (or time out).
-        let _ = listener.set_nonblocking(false);
-        let (mut stream, _) = match listener.accept() {
-            Ok(conn) => conn,
+        // One shot: accept until a plausible callback arrives, or give up
+        // after CALLBACK_TIMEOUT (dropping the listener frees port 24110).
+        let mut stream = match accept_within(&listener, CALLBACK_TIMEOUT) {
+            Ok(Some(stream)) => stream,
+            Ok(None) => return finish(Err("timed out waiting for the browser sign-in".into())),
             Err(e) => return finish(Err(format!("loopback accept failed: {e}"))),
         };
-        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(15)));
-        let mut raw = String::new();
-        if stream.read_to_string(&mut raw).is_err() {
-            // Browsers keep the socket half-open; read what arrived instead.
-            raw.clear();
-            let mut buf = [0u8; 4096];
-            let _ = std::io::Read::read(&mut stream, &mut buf);
-            raw.push_str(&String::from_utf8_lossy(&buf));
-        }
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+        let raw_bytes = read_request_head(&mut stream, MAX_REQUEST_HEAD).unwrap_or_default();
+        let raw = String::from_utf8_lossy(&raw_bytes);
         let request_line = raw.lines().next().unwrap_or_default().to_string();
         let Some((code, state)) = extract_code_state(&request_line) else {
             return finish(Err("callback carried no code/state".into()));
@@ -239,5 +301,77 @@ mod tests {
         assert_eq!(code, "abc123");
         assert_eq!(state, "st-1");
         assert!(extract_code_state("/auth/anilist/callback?state=only").is_none());
+    }
+
+    /// code-review #6: the token exchange lived on `/api/v1/`, which AniList
+    /// answers 404; the authorize route and the token route are both v2.
+    #[test]
+    fn token_endpoint_is_the_v2_route() {
+        assert_eq!(TOKEN_URL, "https://anilist.co/api/v2/oauth/token");
+        assert!(TOKEN_URL.contains("/api/v2/"));
+        assert!(AUTHORIZE_URL.contains("/api/v2/"));
+    }
+
+    /// code-review #6: stop reading at the end of the request headers so a
+    /// keep-alive browser cannot stall the flow, and keep the request line.
+    #[test]
+    fn read_request_head_stops_at_the_end_of_the_headers() {
+        let mut input = std::io::Cursor::new(
+            b"GET /auth/anilist/callback?code=abc&state=st HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nBODY"
+                .to_vec(),
+        );
+        let head = read_request_head(&mut input, MAX_REQUEST_HEAD).unwrap();
+        let text = String::from_utf8_lossy(&head);
+        assert!(text.ends_with("\r\n\r\n"));
+        assert!(!text.contains("BODY"), "the body is never read");
+        let (code, state) = extract_code_state(text.lines().next().unwrap()).unwrap();
+        assert_eq!((code.as_str(), state.as_str()), ("abc", "st"));
+    }
+
+    #[test]
+    fn read_request_head_keeps_what_arrived_before_a_read_timeout() {
+        struct PartialThenTimeout(Vec<u8>);
+        impl Read for PartialThenTimeout {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0.is_empty() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "would block",
+                    ));
+                }
+                let n = self.0.len().min(buf.len());
+                buf[..n].copy_from_slice(&self.0[..n]);
+                self.0.drain(..n);
+                Ok(n)
+            }
+        }
+        let mut reader =
+            PartialThenTimeout(b"GET /cb?code=c1&state=s1 HTTP/1.1\r\nHost: x\r\n".to_vec());
+        let head = read_request_head(&mut reader, MAX_REQUEST_HEAD).unwrap();
+        assert!(
+            String::from_utf8_lossy(&head).contains("code=c1"),
+            "a partial head must not be discarded"
+        );
+    }
+
+    #[test]
+    fn accept_within_gives_up_when_nobody_connects() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind ephemeral");
+        assert!(accept_within(&listener, Duration::from_millis(60))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn accept_within_returns_the_callback_connection() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind ephemeral");
+        let addr = listener.local_addr().expect("addr");
+        let client = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            let _ = TcpStream::connect(addr);
+        });
+        let stream = accept_within(&listener, Duration::from_secs(2)).unwrap();
+        assert!(stream.is_some(), "the connected browser is accepted");
+        client.join().unwrap();
     }
 }
