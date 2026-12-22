@@ -22,19 +22,22 @@ use super::PROVIDER_ID;
 pub(crate) const COVER_SIZE: &str = "256";
 const COVER_BASE: &str = "https://uploads.mangadex.org/covers";
 
-/// Map MangaDex's `format` to a domain content type. Manhwa/manhua/novel are
-/// explicit formats; **everything else — including a missing `format` — is
-/// manga**. The live search endpoint returns `format: null` for most rows
-/// (uploaders rarely tag it), and MangaDex's catalog is overwhelmingly manga;
-/// treating absence as "unknown" would silently drop nearly every real hit.
-pub(crate) fn content_type(format: Option<&str>) -> ContentType {
+/// Map MangaDex's `format` (and, when it is absent, the original language) to a
+/// domain content type. Manhwa/manhua/novel are explicit formats; an untagged
+/// row falls back to its original language (`ko` → manhwa, `zh` → manhua) and
+/// otherwise to manga, because the live search endpoint returns `format: null`
+/// for most rows and MangaDex's catalog is overwhelmingly manga (code-review #5).
+pub(crate) fn content_type(format: Option<&str>, original_language: Option<&str>) -> ContentType {
     match format {
         Some("manhwa") => ContentType::Manhwa,
         Some("manhua") => ContentType::Manhua,
         Some("novel") => ContentType::Novel,
-        // None = untagged (the common case) plus explicit manga kinds
-        // ("manga"/"one_shot"/"doujinshi") and any unrecognized value.
-        _ => ContentType::Manga,
+        Some("manga") | Some("one_shot") | Some("doujinshi") => ContentType::Manga,
+        _ => match original_language {
+            Some("ko") => ContentType::Manhwa,
+            Some("zh") | Some("zh-hk") => ContentType::Manhua,
+            _ => ContentType::Manga,
+        },
     }
 }
 
@@ -148,7 +151,10 @@ fn cover_url(manga_id: &str, relationships: &[Relationship]) -> Option<String> {
 /// Map a search row (a `Manga`) to a candidate. Returns `None` when the
 /// format maps to `Other`.
 pub(crate) fn candidate(manga: &Manga) -> Option<ProviderCandidate> {
-    let content_type = content_type(manga.attributes.format.as_deref());
+    let content_type = content_type(
+        manga.attributes.format.as_deref(),
+        manga.attributes.original_language.as_deref(),
+    );
     if content_type == ContentType::Other {
         return None;
     }
@@ -176,7 +182,7 @@ pub(crate) fn media(manga: &Manga) -> ProviderMedia {
         title_main: main_title(attrs),
         title_original: original_title(attrs),
         alt_titles: alt_titles(attrs),
-        content_type: content_type(attrs.format.as_deref()),
+        content_type: content_type(attrs.format.as_deref(), attrs.original_language.as_deref()),
         format: attrs.format.clone(),
         pub_status: pub_status(attrs.status.as_deref()),
         synopsis: synopsis(attrs),
@@ -341,7 +347,9 @@ pub(crate) fn external_ids(links: Option<&HashMap<String, String>>) -> Vec<Exter
 fn site_to_provider(site: &str) -> Option<&'static str> {
     match site {
         "mal" => Some("mal"),
-        "anilist" => Some("anilist"),
+        // MangaDex's real links key for AniList is `al`; `anilist` is kept for
+        // older payloads (code-review #5).
+        "al" | "anilist" => Some("anilist"),
         "kt" => Some("kitsu"),
         "ap" => Some("anime_planet"),
         "bw" => Some("bookwalker"),
@@ -385,28 +393,55 @@ mod tests {
 
     #[test]
     fn content_type_maps_formats() {
-        assert_eq!(content_type(Some("manga")), ContentType::Manga);
-        assert_eq!(content_type(Some("one_shot")), ContentType::Manga);
-        assert_eq!(content_type(Some("doujinshi")), ContentType::Manga);
-        assert_eq!(content_type(Some("manhwa")), ContentType::Manhwa);
-        assert_eq!(content_type(Some("manhua")), ContentType::Manhua);
-        assert_eq!(content_type(Some("novel")), ContentType::Novel);
-        // Untagged rows are the live API's common case — manga, never dropped.
-        assert_eq!(content_type(None), ContentType::Manga);
-        assert_eq!(content_type(Some("whatever")), ContentType::Manga);
+        assert_eq!(content_type(Some("manga"), None), ContentType::Manga);
+        assert_eq!(content_type(Some("one_shot"), None), ContentType::Manga);
+        assert_eq!(content_type(Some("doujinshi"), None), ContentType::Manga);
+        assert_eq!(content_type(Some("manhwa"), None), ContentType::Manhwa);
+        assert_eq!(content_type(Some("manhua"), None), ContentType::Manhua);
+        assert_eq!(content_type(Some("novel"), None), ContentType::Novel);
+        // Untagged rows are the live API's common case — fall back to the
+        // original language, then to manga, never dropped (code-review #5).
+        assert_eq!(content_type(None, None), ContentType::Manga);
+        assert_eq!(content_type(None, Some("ja")), ContentType::Manga);
+        assert_eq!(content_type(None, Some("ko")), ContentType::Manhwa);
+        assert_eq!(content_type(None, Some("zh")), ContentType::Manhua);
+        assert_eq!(
+            content_type(Some("whatever"), Some("ja")),
+            ContentType::Manga
+        );
+        // An explicit format always wins over the language.
+        assert_eq!(content_type(Some("novel"), Some("ko")), ContentType::Novel);
     }
 
     #[test]
-    fn untagged_search_rows_are_kept_as_manga() {
+    fn untagged_search_rows_fall_back_to_the_original_language() {
         // Regression (live-API): the search endpoint returns format: null for
-        // most rows; they must surface as manga instead of being dropped.
+        // most rows; they must surface by original language (ko → manhwa) and
+        // otherwise as manga, never dropped (code-review #5).
         let mut data: super::super::response::MangaListResponse = parse("search_manga.json");
         for manga in data.data.iter_mut() {
             manga.attributes.format = None;
         }
         let hits: Vec<ProviderCandidate> = data.data.iter().filter_map(candidate).collect();
         assert_eq!(hits.len(), 3, "every row survives without a format tag");
-        assert!(hits.iter().all(|h| h.content_type == ContentType::Manga));
+        let by_id = |prefix: &str| {
+            hits.iter()
+                .find(|h| h.provider_id.starts_with(prefix))
+                .unwrap()
+        };
+        assert_eq!(by_id("1111").content_type, ContentType::Manga);
+        assert_eq!(by_id("2222").content_type, ContentType::Manhwa);
+        assert_eq!(by_id("3333").content_type, ContentType::Manga);
+    }
+
+    #[test]
+    fn the_real_al_link_key_maps_to_anilist() {
+        let mut links = HashMap::new();
+        links.insert("al".to_string(), "30002".to_string());
+        let ext = external_ids(Some(&links));
+        assert_eq!(ext.len(), 1, "the live API's `al` key is recognised");
+        assert_eq!(ext[0].provider().as_str(), "anilist");
+        assert_eq!(ext[0].value(), "30002");
     }
 
     #[test]

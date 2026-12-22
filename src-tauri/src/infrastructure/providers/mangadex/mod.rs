@@ -64,14 +64,16 @@ impl MangaDexProvider {
         }
     }
 
-    /// The `format[]` filter for a domain content type. Domains MangaDex
-    /// doesn't serve map to `None` (callers short-circuit).
-    fn format_filter(content_type: Option<ContentType>) -> Option<&'static [&'static str]> {
+    /// The `originalLanguage[]` filter for a domain content type. MangaDex has
+    /// no `format[]` search filter (the API answers 400 "The property format is
+    /// not defined"), so type search narrows by original language and the result
+    /// is still filtered client-side by the normalized type (code-review #5).
+    /// Domains MangaDex doesn't serve map to `None` (callers short-circuit).
+    fn language_filter(content_type: Option<ContentType>) -> Option<&'static [&'static str]> {
         match content_type {
-            Some(ContentType::Manga) => Some(&["manga", "one_shot", "doujinshi"]),
-            Some(ContentType::Manhwa) => Some(&["manhwa"]),
-            Some(ContentType::Manhua) => Some(&["manhua"]),
-            Some(ContentType::Novel) => Some(&["novel"]),
+            Some(ContentType::Manga) => Some(&["ja"]),
+            Some(ContentType::Manhwa) => Some(&["ko"]),
+            Some(ContentType::Manhua) => Some(&["zh", "zh-hk"]),
             _ => None,
         }
     }
@@ -132,9 +134,9 @@ impl Provider for MangaDexProvider {
             ("contentRating[]", "pornographic"),
             ("order[relevance]", "desc"),
         ];
-        if let Some(formats) = Self::format_filter(content_type) {
-            for format in formats {
-                params.push(("format[]", format));
+        if let Some(languages) = Self::language_filter(content_type) {
+            for language in languages {
+                params.push(("originalLanguage[]", language));
             }
         }
         let data: response::MangaListResponse = self.client.get("/manga", &params).await?;
@@ -142,7 +144,10 @@ impl Provider for MangaDexProvider {
             .data
             .iter()
             .filter_map(|manga| {
-                let hit_type = normalize::content_type(manga.attributes.format.as_deref());
+                let hit_type = normalize::content_type(
+                    manga.attributes.format.as_deref(),
+                    manga.attributes.original_language.as_deref(),
+                );
                 if content_type.is_some_and(|wanted| wanted != hit_type) {
                     return None;
                 }
@@ -218,11 +223,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn search_filters_by_format_param() {
+    async fn search_filters_by_original_language_not_format() {
         let server = MockServer::start().await;
+        // The API rejects `format[]`; the supported narrowing is
+        // `originalLanguage[]` (code-review #5).
         Mock::given(method("GET"))
             .and(path("/manga"))
-            .and(query_param("format[]", "manhwa"))
+            .and(query_param("originalLanguage[]", "ko"))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_string(fixture("mangadex", "search_manga.json")),
