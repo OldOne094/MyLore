@@ -526,19 +526,16 @@ fn parse_raw(item: &ParsedItem) -> (RawFields, Vec<Issue>) {
     let my_rating = parse_rating(item.my_rating.as_deref(), &mut issues);
     let progress = parse_opt_count("progress", item.progress.as_deref(), &mut issues);
     let repeat_count = parse_opt_count("repeat_count", item.repeat_count.as_deref(), &mut issues);
-    let my_status = match (my_status, repeat_count) {
-        // A non-zero repeat forces the `Repeat` status (tracking invariant).
-        (Some(CoreStatus::Repeat), _) => my_status,
-        (_, Some(n)) if n > 0 => {
-            if my_status.is_some() {
-                issues.push(warn(
-                    "my_status",
-                    "repeat count implies a re-read/re-watch; status set to \"repeat\"",
-                ));
-            }
-            Some(CoreStatus::Repeat)
-        }
-        _ => my_status,
+    // `repeat_count` is a lifetime counter, not a status bucket: a completed
+    // title with rereads stays Completed (code-review follow-up). Two edge
+    // shapes only: a missing status with a repeat count is Completed (the
+    // title was consumed at least once), and Repeat implies at least one
+    // repeat cycle.
+    let (my_status, repeat_count) = match (my_status, repeat_count) {
+        (Some(CoreStatus::Repeat), None) => (Some(CoreStatus::Repeat), Some(1)),
+        (Some(CoreStatus::Repeat), Some(0)) => (Some(CoreStatus::Repeat), Some(1)),
+        (None, Some(n)) if n > 0 => (Some(CoreStatus::Completed), Some(n)),
+        (status, count) => (status, count),
     };
     let started_at = parse_date("started_at", item.started_at.as_deref(), &mut issues);
     let completed_at = parse_date("completed_at", item.completed_at.as_deref(), &mut issues);
@@ -1211,19 +1208,34 @@ mod tests {
     }
 
     #[test]
-    fn non_zero_repeat_forces_repeat_status() {
+    fn repeat_count_is_kept_without_forcing_the_status() {
         let mut list = item("Sword");
         list.my_status = Some("completed".to_string());
         list.repeat_count = Some("2".to_string());
         let (row, warnings) = normalize(&list).expect("valid");
-        assert_eq!(row.my_status, Some(CoreStatus::Repeat));
+        assert!(warnings.is_empty());
+        assert_eq!(
+            row.my_status,
+            Some(CoreStatus::Completed),
+            "a finished re-read stays completed"
+        );
         assert_eq!(row.repeat_count, Some(2));
-        assert!(warnings.iter().any(|i| i.field == "my_status"));
 
         let mut alone = item("Sword");
         alone.repeat_count = Some("1".to_string());
         let (row, _) = normalize(&alone).expect("valid");
+        assert_eq!(row.my_status, Some(CoreStatus::Completed));
+
+        let mut repeating = item("Sword");
+        repeating.my_status = Some("repeat".to_string());
+        repeating.repeat_count = Some("0".to_string());
+        let (row, _) = normalize(&repeating).expect("valid");
         assert_eq!(row.my_status, Some(CoreStatus::Repeat));
+        assert_eq!(
+            row.repeat_count,
+            Some(1),
+            "a repeat status implies at least one repeat"
+        );
     }
 
     #[test]

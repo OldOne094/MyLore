@@ -746,7 +746,7 @@ export const es = {
     metaTitle: "Cronología",
     startedAt: "Empezado",
     finishedAt: "Terminado",
-    repeatCount: "Vuelta de relectura",
+    repeatCount: "Veces repetido",
     retry: "Reintentar",
     loadErrorTitle: "No se pudo cargar el seguimiento",
     loadErrorHint: "Algo salió mal al leerlo. Inténtalo de nuevo en un momento.",

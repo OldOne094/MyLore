@@ -190,19 +190,19 @@ async fn anilist_fixture_maps_media_and_user_state() {
         .expect("ep count");
     assert_eq!(ep_count, Some(64));
 
-    // COMPLETED + repeat=1 → Repeat status per the tracking invariant; the
-    // finish date is dropped for the non-terminal Repeat bucket (and the entry
-    // progress is kept).
+    // COMPLETED + repeat=1 → Completed, with the repeat counter kept as a
+    // lifetime stat; the finish date and entry progress are preserved.
     let tracking = tracking_repo::get_tracking(&pool, &fma)
         .await
         .expect("tracking")
         .expect("tracking row");
-    assert_eq!(tracking.core_status, "repeat");
+    assert_eq!(tracking.core_status, "completed");
     assert_eq!(tracking.repeat_count, 1);
     assert_eq!(tracking.current_position, Some(64));
     assert_eq!(
-        tracking.finished_at, None,
-        "non-terminal Repeat drops the finish date"
+        tracking.finished_at.as_deref(),
+        Some("2025-09-30"),
+        "a finished re-read keeps its finish date"
     );
 
     // 100/10 → 10.

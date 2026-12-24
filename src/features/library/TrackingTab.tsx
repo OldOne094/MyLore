@@ -11,11 +11,12 @@ import type { TFunction } from "i18next";
 import { useSetAutoTrack, useSetStatus, useTrackingQuery } from "./tracking";
 
 /* MISSION-048/052 — Tracking tab. Exclusive status picker (7 core statuses,
-   colored per the status palette) plus started/finished dates, the repeat run
-   counter, the Normal (autoTrack) vs Manual mode toggle, and the DNF progress
-   for dropped titles. The status engine on the backend owns transitions;
-   marking all nodes in the content tree auto-completes in Normal mode,
-   surfaced here via cache invalidation from `useNodeProgress`. */
+   colored per the status palette) plus started/finished dates, the lifetime
+   repeat counter, the Normal (autoTrack) vs Manual mode toggle, and the DNF
+   progress for dropped titles. The status engine on the backend owns
+   transitions; marking all nodes in the content tree auto-completes in Normal
+   mode (including finishing a Repeat run), surfaced here via cache invalidation
+   from `useNodeProgress`. */
 
 interface DnfProgress {
   percent: number | null;
@@ -263,8 +264,8 @@ export function TrackingTab({ mediaId }: { mediaId: string }) {
             {data.finished_at ? (
               <MetaItem label={t("tracking.finishedAt")} value={formatDate(data.finished_at)} />
             ) : null}
-            {data.core_status === "repeat" ? (
-              <MetaItem label={t("tracking.repeatCount")} value={`#${data.repeat_count}`} />
+            {data.repeat_count > 0 ? (
+              <MetaItem label={t("tracking.repeatCount")} value={`×${data.repeat_count}`} />
             ) : null}
             {data.core_status === "dropped" &&
             data.progress &&

@@ -35,15 +35,9 @@ impl Tracking {
             ));
         }
 
-        // A repeat (re-read/re-watch) is the only context where `repeat_count`
-        // is meaningful; guard against nonsensical values on other statuses.
-        if self.repeat_count > 0 && self.core_status != CoreStatus::Repeat {
-            return Err(DomainError::validation(format!(
-                "repeat_count is {} but core_status is {}",
-                self.repeat_count,
-                self.core_status.as_str()
-            )));
-        }
+        // `repeat_count` is a lifetime counter of repeat cycles: it stays valid
+        // on any status (a finished re-read still shows its count), so there is
+        // deliberately no status guard here.
 
         // finished implies a terminal bucket (completed/dropped).
         if self.finished_at.is_some()
@@ -93,13 +87,16 @@ mod tests {
     }
 
     #[test]
-    fn repeat_count_only_for_repeat_status() {
-        assert!(tracking(CoreStatus::Repeat).validate().is_ok());
+    fn repeat_count_is_a_lifetime_counter_valid_on_any_status() {
         let mut t = tracking(CoreStatus::Completed);
         t.repeat_count = 2;
-        assert!(t.validate().is_err());
+        t.validate()
+            .expect("a finished re-read keeps its repeat count");
         let mut t = tracking(CoreStatus::Repeat);
         t.repeat_count = 2;
+        assert!(t.validate().is_ok());
+        let mut t = tracking(CoreStatus::InProgress);
+        t.repeat_count = 1;
         assert!(t.validate().is_ok());
     }
 

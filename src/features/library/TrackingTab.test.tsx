@@ -59,7 +59,7 @@ describe("TrackingTab", () => {
     for (const name of ["Planned", "In progress", "On hold", "Dropped", "Repeat", "Wishlist"]) {
       expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "false");
     }
-    expect(screen.queryByText("Re-read run")).not.toBeInTheDocument();
+    expect(screen.queryByText("Repeat count")).not.toBeInTheDocument();
   });
 
   it("shows the untracked hint when there is no tracking row", async () => {
@@ -99,11 +99,21 @@ describe("TrackingTab", () => {
     );
   });
 
-  it("shows the repeat run counter only while re-reading", async () => {
+  /// The repeat counter is a lifetime stat: a finished re-read (Completed)
+  /// still shows how many times the title was repeated.
+  it("shows the repeat counter on a finished re-read too", async () => {
+    mockTracking({ ...VIEW, core_status: "completed", repeat_count: 2 });
+    renderTab();
+    expect(await screen.findByText("Repeat count")).toBeInTheDocument();
+    expect(screen.getByText("×2")).toBeInTheDocument();
+    expect(screen.getByText("Finished")).toBeInTheDocument();
+  });
+
+  it("shows the repeat counter while a repeat run is under way", async () => {
     mockTracking({ ...VIEW, core_status: "repeat", repeat_count: 2, finished_at: null });
     renderTab();
-    expect(await screen.findByText("Re-read run")).toBeInTheDocument();
-    expect(screen.getByText("#2")).toBeInTheDocument();
+    expect(await screen.findByText("Repeat count")).toBeInTheDocument();
+    expect(screen.getByText("×2")).toBeInTheDocument();
     expect(screen.queryByText("Finished")).not.toBeInTheDocument();
   });
 

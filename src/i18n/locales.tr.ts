@@ -742,7 +742,7 @@ export const tr = {
     metaTitle: "Zaman çizelgesi",
     startedAt: "Başlandı",
     finishedAt: "Bitirildi",
-    repeatCount: "Yeniden okuma turu",
+    repeatCount: "Tekrar sayısı",
     retry: "Yeniden dene",
     loadErrorTitle: "Takip yüklenemedi",
     loadErrorHint: "Okunurken bir sorun oluştu. Birazdan tekrar deneyin.",

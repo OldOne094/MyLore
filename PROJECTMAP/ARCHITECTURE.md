@@ -224,10 +224,12 @@ has no type column. `delimiter` is the CSV field delimiter, `separator` splits m
   files' built-in, well-known shapes with no mapping UI. Besides metadata they carry the user's list
   state into `ParsedItem`'s `my_*` fields, which `ImportPipeline::insert_row` persists as a
   `tracking` row (status, dates, progress, repeat — normalized in `domain::import`) and a `review`
-  row (rating, review) inside the same transaction. Ratings are normalized to the app's 0–10 integer
+  row (rating, review) inside the same transaction. Ratings are normalized to the app's 1–10 integer
   scale (AniList score ÷10; Goodreads/StoryGraph ×2); statuses map (AniList CURRENT→in_progress,
-  Goodreads `currently-reading`→in_progress, StoryGraph `Did Not Finish`→dropped, …); `repeat_count
-  > 0` forces `CoreStatus::Repeat` (tracking invariant). Identity: AniList/MAL ids, Goodreads
+  Goodreads `currently-reading`→in_progress, StoryGraph `Did Not Finish`→dropped, …); `repeat_count`
+  is imported as a lifetime counter without changing the status (a Completed title with rereads
+  stays Completed; a missing status with a repeat count becomes Completed; Repeat implies ≥ 1).
+  Identity: AniList/MAL ids, Goodreads
   ISBN13 → provider `isbn` + Book Id → `goodreads`. The dialog detects the kind after reading the
   file, shows a profile badge, and skips the mapping table. MAL-via-Jikan and Trakt user lists are
   deliberately out of scope: Jikan has no user-list endpoint and Trakt needs OAuth (API_PROVIDERS.md).

@@ -7,8 +7,10 @@
 //! it differs from the current one. The rule owns the consumption lifecycle
 //! (planned → in progress → completed) and is *reversible*: un-marking the
 //! last consumed node moves a completed title back to in progress → planned.
-//! Manual statuses (on_hold, dropped, wishlist, repeat) are never
-//! auto-overridden; per-media auto-track toggling arrives with MISSION-052.
+//! Manual statuses (on_hold, dropped, wishlist) are never auto-overridden. A
+//! **Repeat** run is engine-owned only at its finish line: consuming every
+//! node auto-completes it (keeping its lifetime `repeat_count`), while
+//! un-marking progress never downgrades Repeat to in-progress/planned.
 //!
 //! The record ↔ domain mapping helpers live here so `bulk_service` and this
 //! service share one path into the engine.
@@ -151,8 +153,10 @@ impl TrackingService {
 
     /// The auto-complete rule. Derives the status implied by the media's
     /// progress aggregate and applies it when it differs from the current one —
-    /// only for statuses the engine owns (planned / in_progress / completed)
-    /// and only in **Normal (autoTrack) mode**; a Manual-mode media is never
+    /// only for statuses the engine owns (planned / in_progress / completed),
+    /// plus a Repeat run when everything is consumed (it then completes and
+    /// keeps its repeat counter, never downgrading while under way) — and only
+    /// in **Normal (autoTrack) mode**; a Manual-mode media is never
     /// auto-overridden (MISSION-052). Resolves with the updated view when a
     /// transition happened, else `None`.
     pub async fn sync_auto_status(&self, media_id: &str) -> Result<Option<TrackingView>, AppError> {
@@ -182,10 +186,12 @@ impl TrackingService {
         if current.core_status == suggestion {
             return Ok(None);
         }
-        if !matches!(
-            current.core_status,
-            CoreStatus::Planned | CoreStatus::InProgress | CoreStatus::Completed
-        ) {
+        let engine_owns = match current.core_status {
+            CoreStatus::Planned | CoreStatus::InProgress | CoreStatus::Completed => true,
+            CoreStatus::Repeat => suggestion == CoreStatus::Completed,
+            _ => false,
+        };
+        if !engine_owns {
             return Ok(None); // manual statuses are never auto-overridden
         }
 
@@ -514,7 +520,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn set_status_repeats_and_resets_repeat_count() {
+    async fn set_status_repeats_count_once_and_keeps_the_counter() {
         let (pool, path) = migrated_pool("tracking_service_repeat.db").await;
         seed_media(&pool).await;
         let service = TrackingService::new(pool.clone());
@@ -527,14 +533,33 @@ mod tests {
         assert_eq!(repeat.core_status, "repeat");
         assert_eq!(repeat.repeat_count, 1);
 
+        // Clicking Repeat while already on it must not inflate the counter.
         let again = service
             .set_status("m-1", "repeat")
             .await
             .expect("repeat again");
-        assert_eq!(again.repeat_count, 2);
+        assert_eq!(again.repeat_count, 1, "repeat → repeat is a no-op");
 
         let held = service.set_status("m-1", "on_hold").await.expect("on hold");
-        assert_eq!(held.repeat_count, 0, "leaving repeat resets the counter");
+        assert_eq!(
+            held.repeat_count, 1,
+            "leaving repeat keeps the lifetime counter"
+        );
+
+        // A paused title can start a fresh repeat run; the counter bumps once.
+        let second = service.set_status("m-1", "repeat").await.expect("repeat 2");
+        assert_eq!(second.repeat_count, 2);
+
+        let done = service
+            .set_status("m-1", "completed")
+            .await
+            .expect("finished re-read");
+        assert_eq!(done.core_status, "completed");
+        assert_eq!(
+            done.repeat_count, 2,
+            "a finished re-read still shows its count"
+        );
+        assert!(done.finished_at.is_some());
         pool.close().await;
         cleanup_files(&path);
     }
@@ -693,23 +718,55 @@ mod tests {
             view.core_status, "on_hold",
             "on_hold is never auto-overridden"
         );
+        pool.close().await;
+        cleanup_files(&path);
+    }
+
+    /// A Repeat run is not an ordinary "in progress" state: un-marking progress
+    /// keeps it Repeat, and consuming every node finishes the run (Completed)
+    /// while the lifetime counter stays visible.
+    #[tokio::test]
+    async fn auto_completes_a_repeat_run_and_keeps_the_counter() {
+        let (pool, path) = migrated_pool("tracking_auto_repeat.db").await;
+        seed_media(&pool).await;
+        seed_tree(&pool).await;
+        let progress = ProgressService::new(pool.clone());
+        let tracking_service = TrackingService::new(pool.clone());
 
         tracking_service
             .set_status("m-1", "completed")
             .await
-            .expect("manual completed");
-        tracking_service
+            .expect("complete");
+        let repeat = tracking_service
             .set_status("m-1", "repeat")
             .await
-            .expect("manual repeat");
+            .expect("repeat");
+        assert_eq!(repeat.repeat_count, 1);
+
+        progress
+            .set_node_progress("c1", "unread")
+            .await
+            .expect("unmark first");
+        let view = tracking_service.get("m-1").await.expect("get").unwrap();
+        assert_eq!(
+            view.core_status, "repeat",
+            "a repeat run stays Repeat while it is under way"
+        );
+        assert_eq!(view.repeat_count, 1);
+
         for id in ["c1", "c2", "c3"] {
             progress.set_node_progress(id, "read").await.expect("mark");
         }
         let view = tracking_service.get("m-1").await.expect("get").unwrap();
         assert_eq!(
-            view.core_status, "repeat",
-            "repeat run keeps its status even when everything is consumed"
+            view.core_status, "completed",
+            "all nodes consumed → the repeat run completes"
         );
+        assert_eq!(
+            view.repeat_count, 1,
+            "the counter survives the finished re-read"
+        );
+        assert!(view.finished_at.is_some(), "completion stamps finished_at");
         pool.close().await;
         cleanup_files(&path);
     }

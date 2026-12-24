@@ -91,7 +91,7 @@ Tracking
  ├─ coreStatus: 'planned'|'in_progress'|'completed'|'on_hold'|'dropped'|'re_read'|'re_watch'|'wishlist'
  ├─ customStatusId?        (user-defined status, §2.4)
  ├─ startedAt / finishedAt
- ├─ repeatCount (re-read/re-watch)
+ ├─ repeatCount (lifetime count of re-read/re-watch cycles; increments when a Repeat run starts, persists on any status)
  ├─ lastPosition: { nodeId?, unitCount? }   (fast "current chapter/episode")
  ├─ autoTrack?: bool   (auto-mark released nodes read — NovelUpdates "Normal" mode; default false)
  ├─ favorites?: on Review (see §2.6)

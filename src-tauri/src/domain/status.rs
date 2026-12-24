@@ -60,7 +60,7 @@ pub fn effective_status(custom: Option<&CustomStatus>, core: CoreStatus) -> Core
 /// The matrix is deliberately permissive (users may jump between most statuses,
 /// matching MAL/AniList UX) with one explicit rule: **Repeat requires prior
 /// consumption** — you can only re-read / re-watch something that was started,
-/// finished or dropped, never something merely planned or wishlisted.
+/// paused, finished or dropped, never something merely planned or wishlisted.
 pub fn can_transition(from: CoreStatus, to: CoreStatus) -> bool {
     if from == to {
         return true;
@@ -69,6 +69,7 @@ pub fn can_transition(from: CoreStatus, to: CoreStatus) -> bool {
         CoreStatus::Repeat => matches!(
             from,
             CoreStatus::InProgress
+                | CoreStatus::OnHold
                 | CoreStatus::Completed
                 | CoreStatus::Dropped
                 | CoreStatus::Repeat
@@ -82,11 +83,12 @@ pub fn can_transition(from: CoreStatus, to: CoreStatus) -> bool {
 ///   - entering InProgress/Repeat stamps `started_at` when absent,
 ///   - entering Completed/Dropped stamps `finished_at` when absent,
 ///   - leaving a terminal bucket clears `finished_at` (reversible),
-///   - entering Repeat increments `repeat_count`; leaving Repeat resets it —
-///     **intended**: the counter describes one consecutive re-read/re-watch
-///     run, so starting a fresh cycle (in-progress/completed) begins at zero
-///     again (confirmed by the 2026-12-20 review as a deliberate rule, not a
-///     bug; pinned by `repeat_count_increments_on_entry_and_resets_on_exit`).
+///   - entering Repeat from another status increments the lifetime
+///     `repeat_count` — selecting Repeat again while already on it is a no-op
+///     (it used to increment on every click), and leaving Repeat **keeps** the
+///     counter so a finished re-read (status Completed) still shows how many
+///     times the title was repeated. The counter is a property of the title,
+///     not of one status bucket.
 ///
 /// The result is re-validated, so a transition can never produce an invalid
 /// record.
@@ -105,10 +107,7 @@ pub fn apply_transition(
 
     let mut next = tracking.clone();
 
-    if next.core_status == CoreStatus::Repeat && to != CoreStatus::Repeat {
-        next.repeat_count = 0;
-    }
-    if to == CoreStatus::Repeat {
+    if tracking.core_status != CoreStatus::Repeat && to == CoreStatus::Repeat {
         next.repeat_count += 1;
     }
 
@@ -194,9 +193,9 @@ mod tests {
         assert!(can_transition(CoreStatus::Completed, CoreStatus::Repeat));
         assert!(can_transition(CoreStatus::Dropped, CoreStatus::Repeat));
         assert!(can_transition(CoreStatus::InProgress, CoreStatus::Repeat));
+        assert!(can_transition(CoreStatus::OnHold, CoreStatus::Repeat));
         assert!(!can_transition(CoreStatus::Planned, CoreStatus::Repeat));
         assert!(!can_transition(CoreStatus::Wishlist, CoreStatus::Repeat));
-        assert!(!can_transition(CoreStatus::OnHold, CoreStatus::Repeat));
 
         let err = apply_transition(&tracking(CoreStatus::Planned), CoreStatus::Repeat, &today());
         assert!(err.is_err());
@@ -207,10 +206,7 @@ mod tests {
         for from in CoreStatus::ALL {
             for to in CoreStatus::ALL {
                 if *to == CoreStatus::Repeat
-                    && matches!(
-                        *from,
-                        CoreStatus::Planned | CoreStatus::Wishlist | CoreStatus::OnHold
-                    )
+                    && matches!(*from, CoreStatus::Planned | CoreStatus::Wishlist)
                 {
                     assert!(!can_transition(*from, *to), "{from:?} -> {to:?}");
                 } else {
@@ -259,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn repeat_count_increments_on_entry_and_resets_on_exit() {
+    fn repeat_count_increments_once_per_cycle_and_persists() {
         let mut t = tracking(CoreStatus::Completed);
         t.finished_at = Some(today());
 
@@ -270,14 +266,25 @@ mod tests {
             "a new run clears the old finish"
         );
 
-        let again = apply_transition(&repeat, CoreStatus::Repeat, &today()).unwrap();
-        assert_eq!(again.repeat_count, 2);
+        // Clicking Repeat while already on Repeat must not inflate the count.
+        let same = apply_transition(&repeat, CoreStatus::Repeat, &today()).unwrap();
+        assert_eq!(same.repeat_count, 1, "repeat -> repeat is a no-op");
 
-        let in_progress = apply_transition(&again, CoreStatus::InProgress, &today()).unwrap();
+        // Leaving Repeat keeps the lifetime counter (shown on Completed too).
+        let in_progress = apply_transition(&same, CoreStatus::InProgress, &today()).unwrap();
         assert_eq!(
-            in_progress.repeat_count, 0,
-            "fresh cycle after leaving repeat"
+            in_progress.repeat_count, 1,
+            "the counter survives leaving Repeat"
         );
+        let completed = apply_transition(&in_progress, CoreStatus::Completed, &today()).unwrap();
+        assert_eq!(
+            completed.repeat_count, 1,
+            "a finished re-read still shows its count"
+        );
+
+        // A new re-read cycle increments it again.
+        let second = apply_transition(&completed, CoreStatus::Repeat, &today()).unwrap();
+        assert_eq!(second.repeat_count, 2);
     }
 
     #[test]
