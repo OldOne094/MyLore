@@ -16,6 +16,7 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::error::AppError;
 use crate::infrastructure::repositories::calendar::activity_in_range;
+use crate::infrastructure::repositories::reading_log;
 use crate::infrastructure::repositories::recap::completed_genres;
 
 /// Headline counts for the year.
@@ -145,6 +146,15 @@ impl RecapService {
                 entry.2 += 1;
             }
             active_days.insert(local.date_naive());
+        }
+        // A sync leaves one event behind, however many days were spent reading.
+        for session in reading_log::sessions(&self.pool, None).await? {
+            if let Ok(dt) = DateTime::parse_from_rfc3339(&session.started_at) {
+                let day = dt.with_timezone(&Local).date_naive();
+                if day.year() == year as i32 {
+                    active_days.insert(day);
+                }
+            }
         }
 
         let totals = RecapTotals {
@@ -342,6 +352,17 @@ mod tests {
         // Active days: Jan 10, Mar 15, Jun 20, Jun 22, Jun 23, Jul 5, Sep 1,
         // Nov 11 — the only consecutive pair is Jun 22 → Jun 23.
         assert_eq!(recap.longest_streak, 2);
+
+        // Two days of synced reading right before Jun 22 join that run.
+        for day in [20, 21] {
+            sqlx::query("INSERT INTO reading_session VALUES ('m-1', ?, 60, 0)")
+                .bind(at_local(2026, 6, day, 12, 0))
+                .execute(&pool)
+                .await
+                .expect("session");
+        }
+        let recap = service.year(2026).await.expect("recap");
+        assert_eq!(recap.longest_streak, 4);
 
         pool.close().await;
         cleanup_files(&path);

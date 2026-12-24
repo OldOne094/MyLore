@@ -418,12 +418,13 @@ The v1 DDL above is the baseline (0001–0007). Later migrations are recorded he
 | `0016_reading_group_transport.sql` | MISSION-116 | Relay transport: `group_relay` (a group's relay set), `group_outbox` (outbox-first queue of sealed envelopes, with `sent_at`/`attempts`/`last_error`), `group_event_seen` (message-id dedup gate). Chunking stays in the transport layer, so one row holds one whole envelope. `group_outbox.topic`/`work_key` are local bookkeeping only — MISSION-118 moved the topic inside the sealed payload, so no relay sees it, and a key rotation clears the pending rows (`clear_outbox`). |
 | `0017_group_work_origin.sql` | MISSION-160 | `group_work_origin` — the one-way seam a copied work leaves behind: `(group_id, work_key) → media_id`, primary-keyed so pressing "add to my library" twice cannot create a second title, and cascading with the media row so deleting the copy frees the key again. It is the only table that crosses from the group aggregate to `media` (ADR-007), and only in the direction "I took a copy". |
 | `0018_media_field_override.sql` | MISSION-161 | `media_field_override` — the provider-owned fields the user pinned by editing them by hand, keyed `(media_id, field)` with the same field names the enrich diff uses. A refresh keeps a pinned field and reports it back as `kept` instead of silently replacing the edit; `unpin` releases it. Cascades with the media row. |
+| `0019_reading_log.sql` | — | Reading logs from the user's e-reader: `reading_session` (one sitting, keyed `(media_id, started_at)` so reading a file twice adds nothing), `reading_log` (what the last file said about a title, so only news is applied) and `reading_log_book` (every book ever taken, so a title deleted here is not added again). The first two cascade with the media row. |
 
 - Migrations 0010–0012 are index-only (no schema/column change), so they are invisible in the v1
   DDL above; 0008/0009 add columns to `tracking`/`review`; 0013 rewrites the `media` CHECK; 0014–0016
   add the reading-group aggregate and its p2p/transport tables, 0017 the copy-origin seam that links
-  a group work back to a media row, and 0018 the record of which fields a hand edit owns (its own
-  section would live in `ARCHITECTURE.md §6`).
+  a group work back to a media row, 0018 the record of which fields a hand edit owns (its own
+  section would live in `ARCHITECTURE.md §6`), and 0019 the reading-log tables.
 - `sqlx::migrate!` is re-checked at every startup; the pre-migration backup hook (MISSION-087)
   snapshots the database whenever `pending_migrations` is non-zero.
 

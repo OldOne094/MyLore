@@ -20,7 +20,7 @@ export function MediaFacts({
   return (
     <p className="flex flex-wrap gap-x-5 gap-y-1 text-base font-medium text-text-secondary">
       <span>{t(`contentType.${item.content_type}`)}</span>
-      <span>{t(`pubStatus.${item.pub_status}`)}</span>
+      {item.pub_status === "unknown" ? null : <span>{t(`pubStatus.${item.pub_status}`)}</span>}
       {item.release_year ? <span className="tabular-nums">{item.release_year}</span> : null}
     </p>
   );
@@ -74,7 +74,7 @@ export function MediaSummary({
           "shrink-0 font-extrabold leading-snug text-text-primary",
           brief
             ? "line-clamp-1 text-[clamp(1.5rem,2.8vw,2.75rem)]"
-            : "line-clamp-2 text-balance text-[clamp(1.9rem,4.6vw,4.5rem)]",
+            : "line-clamp-2 text-balance text-[clamp(1.75rem,3.4vw,3.25rem)]",
         )}
       >
         {item.title}
@@ -83,10 +83,7 @@ export function MediaSummary({
       {synopsis && !brief ? (
         <p
           dir="auto"
-          className={cn(
-            "max-w-[62ch] text-pretty text-md text-text-primary [@media(max-height:44rem)]:hidden",
-            brief ? "line-clamp-2" : "line-clamp-3",
-          )}
+          className="line-clamp-2 max-w-[62ch] text-pretty text-md text-text-primary [@media(max-height:46rem)]:hidden"
         >
           {synopsis}
         </p>

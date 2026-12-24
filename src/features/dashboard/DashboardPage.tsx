@@ -18,22 +18,22 @@ import { useDashboardSummaryQuery, type MediaListItem } from "./api";
 /* Home (MISSION-050, REQ-DASH-001). A stage for the title being looked at, over
    shelves of covers: continue, recently added, recently completed. Moving along
    a shelf changes the stage and the room; logging the next chapter is one press
-   away without opening anything. */
+   away without opening anything. It all scrolls as one page. */
 
 const NO_ITEMS: MediaListItem[] = [];
+/** The same for every title, so the shelves stay put when another is lit. */
+const STAGE_HEIGHT = "h-[clamp(18rem,44vh,26rem)]";
 
 function HomeSkeleton() {
   const { t } = useTranslation();
   return (
-    <section
-      aria-label={t("nav.dashboard")}
-      role="status"
-      className="flex h-full flex-col justify-end gap-3 overflow-hidden px-gutter pb-8"
-    >
-      <Skeleton className="h-14 w-2/5" />
-      <Skeleton className="h-5 w-1/4" />
-      <Skeleton className="h-5 w-1/2" />
-      <div className="mt-10 flex gap-4">
+    <section aria-label={t("nav.dashboard")} role="status" className="overflow-hidden px-gutter">
+      <div className={`flex flex-col justify-end gap-3 pb-5 ${STAGE_HEIGHT}`}>
+        <Skeleton className="h-14 w-2/5" />
+        <Skeleton className="h-5 w-1/4" />
+        <Skeleton className="h-5 w-1/2" />
+      </div>
+      <div className="flex gap-4 pt-9">
         {Array.from({ length: 8 }, (_, index) => (
           <Skeleton key={index} className="aspect-[2/3] w-poster shrink-0" />
         ))}
@@ -68,9 +68,10 @@ function Shelf({
   covers: Map<string, AssetView>;
 }) {
   return (
-    <section className="snap-start">
+    <section>
       <h2 className="px-gutter text-md font-bold text-text-primary">{title}</h2>
-      <ul className="no-scrollbar flex gap-4 overflow-x-auto scroll-px-gutter px-gutter pb-7 pt-3">
+      {/* The margins: moving here by keyboard brings the heading into view too. */}
+      <ul className="no-scrollbar flex gap-4 overflow-x-auto scroll-px-gutter px-gutter pb-7 pt-3 [&_a]:scroll-my-12">
         {items.map((item) => (
           <li key={item.id} className="w-poster shrink-0">
             <PosterLink
@@ -157,8 +158,10 @@ export function DashboardPage() {
   ].filter((shelf) => shelf.items.length > 0 && !hiddenShelves.includes(shelf.id));
 
   return (
-    <div className="flex h-full min-h-[30rem] flex-col">
-      <div className="flex min-h-0 flex-1 items-end justify-between gap-10 px-gutter pb-5 pt-1">
+    <>
+      <div
+        className={`flex items-end justify-between gap-10 px-gutter pb-5 pt-1 [&_:is(a,button)]:scroll-mt-96 ${STAGE_HEIGHT}`}
+      >
         <section
           key={lit.id}
           aria-label={t("dashboard.focused")}
@@ -185,7 +188,7 @@ export function DashboardPage() {
         />
       </div>
 
-      <div className="relative shrink-0">
+      <div className="relative">
         <div className="absolute end-[var(--gutter)] top-0 z-10 flex gap-1">
           <AddTitle variant="ghost" />
           <Button
@@ -197,14 +200,7 @@ export function DashboardPage() {
             {t("dashboard.quickCapture")}
           </Button>
         </div>
-        {/* One shelf in view, with the next one's heading showing below it. */}
-        <div
-          {...bind}
-          className="no-scrollbar snap-y snap-mandatory overflow-y-auto"
-          style={{
-            height: `calc(var(--poster) * 1.5 + ${shelves.length > 1 ? "6.5rem" : "4.5rem"})`,
-          }}
-        >
+        <div {...bind}>
           {shelves.map((shelf) => (
             <Shelf
               key={shelf.id}
@@ -216,6 +212,6 @@ export function DashboardPage() {
           ))}
         </div>
       </div>
-    </div>
+    </>
   );
 }

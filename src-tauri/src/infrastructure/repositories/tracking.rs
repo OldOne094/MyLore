@@ -293,7 +293,7 @@ pub async fn node_ticks_for_media(
 /// The countable node kinds across every progress template (episodes,
 /// chapters, generic nodes) — the universe `progress_summaries`/`next_unread_unit`
 /// reason about.
-const UNIT_KINDS: &str = "'episode','chapter','node'";
+pub const UNIT_KINDS: &str = "'episode','chapter','node'";
 
 /// States that take a unit out of the "next" queue. A skipped unit was passed
 /// over on purpose, so it is not offered again.

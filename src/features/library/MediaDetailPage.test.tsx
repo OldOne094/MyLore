@@ -121,6 +121,20 @@ describe("MediaDetailPage", () => {
     expect(invoke).toHaveBeenCalledWith("media_get", { id: "m-111" });
   });
 
+  it("names a genre the user added instead of showing its id", async () => {
+    vi.mocked(invoke).mockImplementation((cmd) =>
+      Promise.resolve(
+        cmd === "media_facets"
+          ? { formats: [], genres: [{ id: "g-1f2e", name: "زراعة" }], tags: [], years: [] }
+          : { ...DETAIL, genres: ["g-1f2e", "thriller"] },
+      ),
+    );
+    renderPage();
+
+    expect(await screen.findByText("زراعة")).toBeInTheDocument();
+    expect(screen.getByText("Thriller")).toBeInTheDocument();
+  });
+
   it("defaults to the overview tab and renders the aggregate facts", async () => {
     vi.mocked(invoke).mockResolvedValue(DETAIL);
     renderPage();

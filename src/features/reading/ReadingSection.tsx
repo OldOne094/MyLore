@@ -57,7 +57,7 @@ function MonthBars({ title, values }: { title: string; values: number[] }) {
     >
       <h2 className="text-sm font-semibold text-text-primary">{title}</h2>
       {values.every((value) => value === 0) ? (
-        <p className="mt-2 text-sm text-text-tertiary">{t("reading.noData")}</p>
+        <p className="mt-2 text-sm text-text-tertiary">{t("stats.noData")}</p>
       ) : (
         <div className="mt-4 flex h-40 items-end gap-1">
           {values.map((value, index) => (
@@ -70,7 +70,8 @@ function MonthBars({ title, values }: { title: string; values: number[] }) {
               )}
               <div
                 className="w-full max-w-7 rounded-t-sm bg-accent/40 transition-[height] duration-150 ease-out"
-                style={{ height: `${(value / max) * 100}%` }}
+                // The two labels take 2.5rem: without that room the tallest bars level out.
+                style={{ height: `calc((100% - 2.5rem) * ${value / max})` }}
                 title={monthName(i18n.language, index, "long")}
               />
               <span className="text-[10px] text-text-tertiary">
@@ -121,19 +122,19 @@ function ReadingRecapView({ recap }: { recap: ReadingRecap }) {
         <DistributionChart
           title={t("reading.moods")}
           rows={recap.mood_counts}
-          emptyLabel={t("reading.noData")}
+          emptyLabel={t("stats.noData")}
           format={(key) => t(`mood.${key}`, { defaultValue: key })}
         />
         <DistributionChart
           title={t("reading.pace")}
           rows={recap.pace_counts}
-          emptyLabel={t("reading.noData")}
+          emptyLabel={t("stats.noData")}
           format={(key) => t(`pace.${key}`, { defaultValue: key })}
         />
         <DistributionChart
           title={t("reading.formats")}
           rows={recap.format_counts}
-          emptyLabel={t("reading.noData")}
+          emptyLabel={t("stats.noData")}
           format={(key) => key}
         />
       </div>

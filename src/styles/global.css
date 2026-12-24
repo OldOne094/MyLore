@@ -410,6 +410,16 @@ h2 {
   outline-offset: 3px;
 }
 
+.poster-name {
+  opacity: 0;
+  background: linear-gradient(to top, rgb(0 0 0 / 0.88), transparent);
+  transition: opacity var(--duration-base) var(--ease-out);
+}
+
+.poster:is(:hover, :focus-visible) .poster-name {
+  opacity: 1;
+}
+
 /* Over artwork the bar keeps one look: theme colours vanish on it. */
 .poster-progress {
   background-color: rgb(0 0 0 / 0.6);

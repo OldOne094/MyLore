@@ -44,7 +44,7 @@ export function MediaCard({
       </h3>
       <span className="flex gap-x-3 truncate text-xs text-text-secondary">
         <span>{t(`contentType.${item.content_type}`)}</span>
-        <span>{t(`pubStatus.${item.pub_status}`)}</span>
+        {item.pub_status === "unknown" ? null : <span>{t(`pubStatus.${item.pub_status}`)}</span>}
       </span>
     </span>
   );

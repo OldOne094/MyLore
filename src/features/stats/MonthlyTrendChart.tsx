@@ -77,6 +77,7 @@ export function MonthlyTrendChart({
               reversed={theme.isRTL}
             />
             <YAxis
+              allowDecimals={false}
               tick={{ ...theme.tick }}
               axisLine={false}
               tickLine={false}
