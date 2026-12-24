@@ -331,7 +331,8 @@ has no type column. `delimiter` is the CSV field delimiter, `separator` splits m
   filters them to the *local* year (each RFC3339 timestamp converted via `chrono::Local`, queried
   with the same ±1-day window), and derives `RecapTotals` (distinct media per kind + progress-event
   count), `by_month` completions, `best_month`, `top_media` (top 5 by event count) and
-  `longest_streak` (longest run of consecutive active days) in one pass. `recap_repo::completed_genres`
+  `longest_streak` (longest run of consecutive active days, counting the days of reading-log sittings)
+  in one pass. `recap_repo::completed_genres`
   ranks the finished media's genres by distinct-media count. `YearRecap` ships over `recap_year`; the
   Recap page renders stat cards, highlights, a hand-rolled 12-bar month chart (`Intl` month names,
   best month in accent) and the standouts list.
@@ -347,7 +348,7 @@ has no type column. `delimiter` is the CSV field delimiter, `separator` splits m
   activity), RTL-aware chevrons, and a day-list panel whose chips link to `library/:id`.
 - **Reading recap (MISSION-083):** `ReadingRecapService::recap(year)` adds StoryGraph-style reading
   stats under the Stats page. `reading_repo::monthly_reading` scans consumed nodes in a ±1-day
-  local-year window (state read/watched, content types book/novel/web_novel/manga/manhwa/manhua);
+  local-year window (state read/watched, content types book/novel/web_novel/manga/manhwa/manhua/comic);
   book chapters weigh by `page_count` (1 when unknown), non-book chapters count as chapters but
   0 pages — identical to MISSION-080's `consumed_pages`. Distinct finished media reuse
   `activity_in_range` (kind completed + reading type + local year). All-time taste distributions:
@@ -356,6 +357,16 @@ has no type column. `delimiter` is the CSV field delimiter, `separator` splits m
   `ReadingRecap` ships over `reading_recap`; the Stats page renders the **ReadingSection** (year
   select, three tabular cards, two hand-rolled month-bar charts and three horizontal distribution
   charts reusing the shared `DistributionChart`, extracted from StatsPage for reuse).
+- **Reading log (optional source):** `ReadingLogService::sync` takes progress and reading time from an
+  e-reader that writes one JSON file per book. Nothing runs until the user picks the folder in
+  Settings, and no other feature depends on it. The file (`format: "mylore-reading-log"`,
+  `version: 1`) holds `id`, `title`, `chaptersRead`, `status` (reading/later/finished/stopped) and
+  optionally `author`, `workKind`, `workStatus`, `sourceUrl`, `genres`, `chapterCount`, `cover`
+  (base64) and `sessions` (`startedAt`, `seconds`, `chars`); NovelReader writes it, and any other
+  reader may. The library stays the user's: progress never moves back, a status chosen here gives way
+  only when the reader's own status changes, a completed title is reopened by new chapters alone, and
+  a title deleted here is not added again. Everything a sync writes is dated by the sittings, and a
+  title without chapter rows has its chapters spread over them in the reading recap.
 - **Reading groups (MISSION-114–118, planned seam):** decentralized friend groups for tracking
   novels/books together — local-first, no central server. Design constraints fixed up front:
   group data lives in its own tables (`reading_group` / `group_member` / `group_shelf` /
