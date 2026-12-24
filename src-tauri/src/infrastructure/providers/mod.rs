@@ -158,6 +158,8 @@ pub fn default_provider_configs() -> Vec<ProviderConfig> {
 /// touches the real network.
 #[cfg(test)]
 pub(crate) mod test_support {
+    use crate::domain::provider::ProviderError;
+
     /// Read a recorded fixture under tests/fixtures/<provider>/<name>.
     pub(crate) fn fixture(provider: &str, name: &str) -> String {
         std::fs::read_to_string(format!(
@@ -165,6 +167,35 @@ pub(crate) mod test_support {
             env!("CARGO_MANIFEST_DIR")
         ))
         .unwrap_or_else(|error| panic!("{provider}/{name} fixture missing: {error}"))
+    }
+
+    /// Every client must turn each way a server can fail into its typed error,
+    /// under its own name. `call` makes any one request to the given address.
+    pub(crate) async fn assert_failures_are_typed<T, F>(provider: &str, call: impl Fn(String) -> F)
+    where
+        F: std::future::Future<Output = Result<T, ProviderError>>,
+    {
+        use wiremock::{matchers::any, Mock, MockServer, ResponseTemplate};
+
+        for status in [200, 401, 404, 429, 503] {
+            let server = MockServer::start().await;
+            Mock::given(any())
+                .respond_with(ResponseTemplate::new(status).set_body_string("not json"))
+                .mount(&server)
+                .await;
+            let error = match call(server.uri()).await {
+                Ok(_) => panic!("{provider} accepted a broken answer ({status})"),
+                Err(error) => error,
+            };
+            if status == 200 {
+                assert!(
+                    matches!(&error, ProviderError::InvalidResponse { provider: name, .. } if name == provider),
+                    "{provider}: {error:?}"
+                );
+            } else {
+                assert_eq!(error, ProviderError::from_http_status(provider, status));
+            }
+        }
     }
 
     /// Fixture integrity (MISSION-098): every committed recording must be

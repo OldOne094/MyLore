@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -101,6 +101,9 @@ async function enterSelectMode() {
   await userEvent.click(screen.getByRole("button", { name: "Select" }));
   expect(screen.getByRole("button", { name: "Select all" })).toBeInTheDocument();
 }
+
+// These are about the wall of cards; the shelf has a test of its own.
+beforeEach(() => localStorage.setItem("mylore.library.view", '"grid"'));
 
 afterEach(async () => {
   vi.mocked(invoke).mockReset();

@@ -1,0 +1,15 @@
+{
+  "format": "mylore-reading-log",
+  "version": 1,
+  "id": "5527bf4e-64d8-424f-ab2c-3303f267bf1c",
+  "title": "رواية: الظل",
+  "author": null,
+  "workKind": null,
+  "sourceUrl": "https://x.com/رواية: الظل",
+  "genres": [],
+  "chaptersRead": 2,
+  "chapterCount": 3,
+  "status": "reading",
+  "cover": null,
+  "sessions": [{ "startedAt": "2026-09-21T14:13:20Z", "seconds": 60, "chars": 100 }]
+}

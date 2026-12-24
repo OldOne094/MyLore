@@ -63,11 +63,17 @@ export function AddWorkDialog({
   });
 
   const onSubmit = handleSubmit(async (values) => {
-    const workKey = await resolveWorkKey({
-      title: values.title,
-      author: values.author ?? null,
-      year: values.year ?? null,
-    });
+    let workKey: string;
+    try {
+      workKey = await resolveWorkKey({
+        title: values.title,
+        author: values.author ?? null,
+        year: values.year ?? null,
+      });
+    } catch {
+      toast.error({ title: t("groupsPage.addWorkErrorToast") });
+      return;
+    }
     setShelf.mutate(
       {
         memberId,
@@ -93,7 +99,7 @@ export function AddWorkDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent closeLabel={t("a11y.close")}>
         <DialogTitle>{t("groupsPage.addWorkTitle")}</DialogTitle>
         <form className="mt-4 flex flex-col gap-4" onSubmit={onSubmit}>
           <InputField
@@ -104,12 +110,17 @@ export function AddWorkDialog({
           />
           <div className="flex gap-3">
             <div className="min-w-0 flex-1">
-              <InputField label={t("groupsPage.authorLabel")} {...register("author")} />
+              <InputField
+                label={t("groupsPage.authorLabel")}
+                error={fieldError("author")}
+                {...register("author")}
+              />
             </div>
             <div className="w-28">
               <InputField
                 label={t("groupsPage.yearLabel")}
                 inputMode="numeric"
+                error={fieldError("year")}
                 {...register("year")}
               />
             </div>

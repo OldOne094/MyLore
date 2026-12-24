@@ -111,7 +111,7 @@ describe("CollectionsPage", () => {
     expect(await screen.findAllByRole("link", { name: "Open collection" })).toHaveLength(2);
     expect(screen.getByRole("heading", { name: "Reading Now" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Watchlist" })).toBeInTheDocument();
-    expect(screen.getAllByText("2 titles")).toHaveLength(2);
+    expect(screen.getAllByText("2 titles")).toHaveLength(1);
     expect(screen.getByText("0 titles")).toBeInTheDocument();
   });
 

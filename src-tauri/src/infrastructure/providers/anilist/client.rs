@@ -208,38 +208,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn maps_http_429_to_rate_limited() {
-        let server = MockServer::start().await;
-        let client = AniListClient::with_endpoint(reqwest::Client::new(), server.uri());
-        Mock::given(method("POST"))
-            .and(path("/"))
-            .respond_with(ResponseTemplate::new(429))
-            .mount(&server)
-            .await;
-        let err = client
-            .graphql::<super::super::response::SearchData>(graphql::SEARCH_QUERY, json!({}))
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ProviderError::RateLimited { .. }));
-    }
-
-    #[tokio::test]
-    async fn maps_http_500_to_provider_down() {
-        let server = MockServer::start().await;
-        let client = AniListClient::with_endpoint(reqwest::Client::new(), server.uri());
-        Mock::given(method("POST"))
-            .and(path("/"))
-            .respond_with(ResponseTemplate::new(503))
-            .mount(&server)
-            .await;
-        let err = client
-            .graphql::<super::super::response::SearchData>(graphql::SEARCH_QUERY, json!({}))
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ProviderError::ProviderDown { .. }));
-    }
-
-    #[tokio::test]
     async fn maps_graphql_errors_to_invalid_response() {
         let server = MockServer::start().await;
         let client = AniListClient::with_endpoint(reqwest::Client::new(), server.uri());
@@ -261,5 +229,18 @@ mod tests {
             }
             other => panic!("expected InvalidResponse, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn failures_become_typed_errors() {
+        crate::infrastructure::providers::test_support::assert_failures_are_typed(
+            PROVIDER_ID,
+            |uri| async move {
+                AniListClient::with_endpoint(reqwest::Client::new(), uri)
+                    .graphql::<serde_json::Value>(graphql::SEARCH_QUERY, json!({}))
+                    .await
+            },
+        )
+        .await;
     }
 }

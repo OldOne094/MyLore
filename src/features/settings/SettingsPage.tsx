@@ -1,18 +1,19 @@
 import { useTranslation } from "react-i18next";
 import { THEME_CHOICES } from "@/themes/preferences";
 import { LANGUAGE_SHORT_LABELS, SUPPORTED_LANGUAGES } from "@/i18n";
+import { LookPanel } from "@/preferences/LookPanel";
 import { usePreferences } from "@/preferences/usePreferences";
 import { ACCENT_CHOICES, ACCENT_SWATCH } from "@/preferences/types";
 import { Segmented } from "@/components/ui";
 import { cn } from "@/lib/cn";
+import { ReadingLogSettings } from "@/features/reading-log/ReadingLogSettings";
 import { ProvidersSection } from "./ProvidersSection";
 import { ExportSection } from "./ExportSection";
 import { BackupsSection } from "./BackupsSection";
 import { SecuritySection } from "./SecuritySection";
 import { ProfileSection } from "./ProfileSection";
 
-/* Settings page (MISSION-034) — persistent theme + language preferences. These
-   mirror the TopBar switchers but manage the full Preferences store. */
+/* Settings page (MISSION-034) — persistent preferences and data tools. */
 
 interface SectionProps {
   title: string;
@@ -35,7 +36,7 @@ export function SettingsPage() {
   const { preferences, setTheme, setLanguage, setDensity, setAccent } = usePreferences();
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6">
+    <div className="flex w-full max-w-4xl flex-col gap-5 px-gutter py-5">
       <Section title={t("settings.theme")} hint={t("settings.themeHint")}>
         <Segmented
           aria-label={t("settings.theme")}
@@ -82,6 +83,12 @@ export function SettingsPage() {
         />
       </Section>
 
+      <Section title={t("look.title")} hint={t("look.hint")}>
+        <div className="max-w-md">
+          <LookPanel />
+        </div>
+      </Section>
+
       <Section title={t("settings.density")} hint={t("settings.densityHint")}>
         <Segmented
           aria-label={t("settings.density")}
@@ -96,6 +103,10 @@ export function SettingsPage() {
 
       <Section title={t("settings.profile")} hint={t("settings.profileHint")}>
         <ProfileSection />
+      </Section>
+
+      <Section title={t("readingLog.settingsTitle")} hint={t("readingLog.settingsHint")}>
+        <ReadingLogSettings />
       </Section>
 
       <Section title={t("settings.providers")} hint={t("settings.providersHint")}>

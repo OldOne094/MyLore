@@ -14,7 +14,7 @@ import { useMediaSearchQuery } from "./api";
 
 function SearchSkeleton() {
   return (
-    <div role="status" aria-label="Searching" className="px-6 pt-6">
+    <div role="status" aria-busy="true" className="px-gutter pt-6">
       {Array.from({ length: 5 }, (_, index) => (
         <div key={index} className="mb-2 flex items-center gap-3 rounded-md px-3 py-2">
           <Skeleton className="size-10" />
@@ -73,10 +73,10 @@ export function SearchPage() {
 
   return (
     <section aria-label={t("nav.search")} className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 border-b border-border-subtle px-6 py-3 text-sm text-text-secondary">
+      <div className="shrink-0 px-gutter py-3 text-sm text-text-secondary">
         {t("search.resultsCount", { count: items.length, query: trimmed })}
       </div>
-      <div className="flex-1 space-y-2 overflow-y-auto px-6 py-5">
+      <div className="flex-1 space-y-2 overflow-y-auto px-gutter py-5">
         {items.map((item) => (
           <MediaRow
             key={item.id}

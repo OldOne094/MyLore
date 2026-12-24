@@ -50,13 +50,11 @@ export interface TabsListProps {
 
 export function TabsList({ children, ariaLabel, className }: TabsListProps) {
   const { baseId } = useTabsContext();
-  const [focusedIndex, setFocusedIndex] = useState(0);
 
-  const moveFocus = (list: HTMLElement, from: number, delta: number) => {
+  const moveFocus = (list: HTMLElement, delta: number) => {
     const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>("[role='tab']"));
-    const next = (from + delta + buttons.length) % buttons.length;
-    buttons[next]?.focus();
-    setFocusedIndex(next);
+    const from = buttons.findIndex((button) => button === document.activeElement);
+    buttons[(from + delta + buttons.length) % buttons.length]?.focus();
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -67,22 +65,20 @@ export function TabsList({ children, ariaLabel, className }: TabsListProps) {
     switch (event.key) {
       case "ArrowRight":
         event.preventDefault();
-        moveFocus(list, focusedIndex, rtl ? -1 : 1);
+        moveFocus(list, rtl ? -1 : 1);
         break;
       case "ArrowLeft":
         event.preventDefault();
-        moveFocus(list, focusedIndex, rtl ? 1 : -1);
+        moveFocus(list, rtl ? 1 : -1);
         break;
       case "Home":
         event.preventDefault();
         list.querySelector<HTMLButtonElement>("[role='tab']")?.focus();
-        setFocusedIndex(0);
         break;
       case "End": {
         event.preventDefault();
         const buttons = list.querySelectorAll<HTMLButtonElement>("[role='tab']");
         buttons[buttons.length - 1]?.focus();
-        setFocusedIndex(buttons.length - 1);
         break;
       }
     }
@@ -134,14 +130,21 @@ export interface TabsContentProps {
   value: string;
   children: ReactNode;
   className?: string;
+  /** Once opened, only hide it when another tab is chosen — for a panel that
+      holds something the user is still typing. */
+  keepMounted?: boolean;
 }
 
-export function TabsContent({ value, children, className }: TabsContentProps) {
+export function TabsContent({ value, children, className, keepMounted }: TabsContentProps) {
   const { value: current, baseId } = useTabsContext();
-  if (current !== value) return null;
+  const active = current === value;
+  const [opened, setOpened] = useState(active);
+  if (active && !opened) setOpened(true);
+  if (!active && !(keepMounted && opened)) return null;
   return (
     <div
       role="tabpanel"
+      hidden={!active}
       id={`${baseId}-panel-${value}`}
       aria-labelledby={`${baseId}-tab-${value}`}
       className={cn("flex flex-col", className)}

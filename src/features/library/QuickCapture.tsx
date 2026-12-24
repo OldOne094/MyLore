@@ -12,7 +12,7 @@ import { useMediaSearchQuery } from "@/features/search/api";
 import type { MediaListItem } from "./api";
 import { ProgressBar } from "./ProgressBar";
 import { consumingStateFor } from "./mediaFields";
-import { nodeUnitLabel } from "./progress";
+import { nodeUnitLabel, progressText, unitLabel } from "./progress";
 import { unreadUnits } from "./progress";
 import { useMarkNextUnit } from "./progress";
 import { useMarkRange } from "./progress";
@@ -55,8 +55,8 @@ function QuickCapturePanel() {
 
   const consuming = selected ? consumingStateFor(selected.content_type) : "read";
   const unread = useMemo(
-    () => (selected && nodesQuery.data ? unreadUnits(nodesQuery.data, consuming) : []),
-    [selected, nodesQuery.data, consuming],
+    () => (selected && nodesQuery.data ? unreadUnits(nodesQuery.data) : []),
+    [selected, nodesQuery.data],
   );
 
   const markNext = useMarkNextUnit();
@@ -93,8 +93,10 @@ function QuickCapturePanel() {
 
   const markNextUnit = () => {
     if (!selected) return;
-    const label =
-      unread.length > 0 ? nodeUnitLabel(unread[0]) : (selected.progress.next_label ?? "");
+    const label = unitLabel(
+      unread.length > 0 ? nodeUnitLabel(unread[0]) : (selected.progress.next_label ?? ""),
+      t,
+    );
     markNext.mutate(selected.id, {
       onSuccess: (view) => {
         if (!view) {
@@ -190,7 +192,7 @@ function QuickCapturePanel() {
                   <span className="flex-1 truncate">{item.title}</span>
                   {item.progress.next_label ? (
                     <span className="shrink-0 text-xs tabular-nums text-text-tertiary">
-                      {item.progress.next_label}
+                      {unitLabel(item.progress.next_label, t)}
                     </span>
                   ) : null}
                 </button>
@@ -218,7 +220,7 @@ function QuickCapturePanel() {
               <div className="mt-3 flex items-center gap-2">
                 <ProgressBar percent={progress.percent} className="flex-1" />
                 <span className="shrink-0 text-xs tabular-nums text-text-tertiary">
-                  {progress.completed}/{progress.total}
+                  {progressText(progress, t)}
                 </span>
               </div>
             ) : null}
@@ -236,7 +238,7 @@ function QuickCapturePanel() {
                     {t("tracking.retry")}
                   </Button>
                 </div>
-              ) : unread.length === 0 ? (
+              ) : unread.length === 0 && !selected.progress.next_label ? (
                 <div className="flex flex-col items-center gap-2 py-6 text-center">
                   <CheckCircle2 size={24} className="text-accent" aria-hidden="true" />
                   <p className="text-sm font-medium text-text-primary">{t("quick.allCaughtUp")}</p>
@@ -252,10 +254,17 @@ function QuickCapturePanel() {
                   >
                     <Play size={14} aria-hidden="true" />
                     {t("quick.nextAction")}
-                    <span className="tabular-nums">{nodeUnitLabel(unread[0])}</span>
+                    <span className="tabular-nums">
+                      {unitLabel(
+                        unread.length > 0
+                          ? nodeUnitLabel(unread[0])
+                          : (selected.progress.next_label ?? ""),
+                        t,
+                      )}
+                    </span>
                   </button>
 
-                  <div className="flex flex-col gap-2">
+                  <div className={cn("flex flex-col gap-2", unread.length === 0 && "hidden")}>
                     <span className="text-xs font-medium uppercase tracking-wide text-text-tertiary">
                       {t("quick.rangeLabel")}
                     </span>

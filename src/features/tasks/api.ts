@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { listenTaskChanged, task_cancel, task_get, task_list, type TaskSnapshot } from "@/api";
-import { queryKeys } from "@/api";
+import { invalidateLibrary, queryKeys } from "@/api";
 import { asList } from "@/lib/asList";
 
 export interface UseTaskOptions {
@@ -99,6 +99,28 @@ export function useTask(taskId: string | null, options: UseTaskOptions = {}) {
 /** Every task this session has spawned, newest first — the task centre.
     Polls faster while something is live, and quietly otherwise. */
 export function useTaskList() {
+  const queryClient = useQueryClient();
+
+  // The dialog that started an import or a restore may be long gone when it
+  // ends; this list is always mounted, so it does the refreshing.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: UnlistenFn | undefined;
+    void listenTaskChanged((snapshot) => {
+      if (!isTaskTerminal(snapshot)) return;
+      void invalidateLibrary(queryClient);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.backups.all() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.task.all(), exact: true });
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [queryClient]);
+
   return useQuery({
     queryKey: queryKeys.task.all(),
     queryFn: async () => asList(await task_list()),

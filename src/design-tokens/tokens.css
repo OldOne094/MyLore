@@ -1,22 +1,27 @@
+/* Registered so the room can fade from one title's colour to the next. */
+@property --bg-base {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #10242f;
+}
+
 /* MyLore design tokens (DESIGN_SYSTEM.md) — MISSION-030.
    Single source of truth for the palette, type, spacing, radius, elevation and
    motion. Components consume ONLY these variables — no ad-hoc values. */
 
 :root {
-  /* Fonts (DESIGN_SYSTEM.md §3) */
-  /* Fonts (DESIGN_SYSTEM.md §3). Segoe UI Variable leads on Windows 11 for
-     its optical sizing; every other platform falls through to its native face. */
-  --font-ui:
-    "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text",
-    "SF Pro Display", Roboto, "Noto Sans", "Noto Sans Arabic", "Cairo", system-ui, sans-serif;
+  /* Fonts, bundled with the app: Alexandria for titles, IBM Plex Sans Arabic for
+     everything else. Both draw Arabic and Latin (Turkish included) alike. */
+  --font-display: "Alexandria Variable", "Segoe UI", system-ui, sans-serif;
+  --font-ui: "IBM Plex Sans Arabic", "Segoe UI", system-ui, sans-serif;
   --font-mono: "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
 
   /* Type scale (rem) — DESIGN_SYSTEM.md §3 */
   --text-2xs: 0.75rem; /* 12 */
-  --text-sm: 0.8125rem; /* 13 */
-  --text-base: 0.875rem; /* 14 */
-  --text-md: 1rem; /* 16 */
-  --text-lg: 1.25rem; /* 20 */
+  --text-sm: 0.875rem; /* 14 */
+  --text-base: 0.9375rem; /* 15 */
+  --text-md: 1.0625rem; /* 17 */
+  --text-lg: 1.375rem; /* 22 */
   --text-xl: 1.75rem; /* 28 */
   --text-2xl: 2.25rem; /* 36 */
   --leading-tight: 1.2;
@@ -52,6 +57,18 @@
   --duration-slow: 200ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
+  /* Page gutter and the width of one cover on the home shelves */
+  --gutter: clamp(1.25rem, 3vw, 3.5rem);
+  --poster: calc(clamp(7rem, 10.5vw, 13rem) * var(--cover-scale));
+
+  /* The look, as set by the user (preferences/look.ts) */
+  --depth: 1;
+  --cover-scale: 1;
+  --corner: 8px;
+  --art: 0.75;
+  /* 1 in left-to-right writing, -1 in right-to-left */
+  --flip: 1;
+
   /* Density (DESIGN_SYSTEM.md §8) */
   --control-height: 2.25rem;
   --control-height-compact: 2rem;
@@ -67,19 +84,19 @@
 /* Light theme (default) — DESIGN_SYSTEM.md §2 */
 :root,
 :root[data-theme="light"] {
-  --bg-base: #fafaf9;
-  --bg-surface: #ffffff;
-  --bg-raised: #ffffff;
-  --bg-hover: #f1f1ef;
-  --border-subtle: #e5e4e0;
-  --border-strong: #d4d3ce;
-  --text-primary: #1c1b1a;
-  --text-secondary: #57564f;
+  --bg-base: #eaf1f3;
+  --bg-surface: #f9fbfb;
+  --bg-raised: #fcfdfd;
+  --bg-hover: #dce6e9;
+  --border-subtle: #d1dee2;
+  --border-strong: #a7bcc4;
+  --text-primary: #10242f;
+  --text-secondary: #3b515c;
   /* ≥ 4.5:1 on bg-base/bg-surface (WCAG AA normal text, MISSION-093). */
-  --text-tertiary: #6f6e66;
-  --accent: #b4541f;
-  --accent-hover: #9c4719;
-  --accent-soft: #f7e7dc;
+  --text-tertiary: #4d636d;
+  --accent: #7d4a00;
+  --accent-hover: #633a00;
+  --accent-soft: #fbe6bd;
   --ok: #2f7d32;
   --warn: #9a6700;
   --danger: #c62828;
@@ -95,19 +112,19 @@
 
 /* Dark theme — DESIGN_SYSTEM.md §2 */
 :root[data-theme="dark"] {
-  --bg-base: #141417;
-  --bg-surface: #1c1c21;
-  --bg-raised: #24242a;
-  --bg-hover: #2a2a31;
-  --border-subtle: #2e2e36;
-  --border-strong: #3a3a44;
-  --text-primary: #f2f1ef;
-  --text-secondary: #a8a7a0;
+  --bg-base: #10242f;
+  --bg-surface: #17303d;
+  --bg-raised: #1b3745;
+  --bg-hover: #224252;
+  --border-subtle: #284b5b;
+  --border-strong: #416b7d;
+  --text-primary: #eef4f5;
+  --text-secondary: #b9c8cd;
   /* ≥ 4.5:1 on bg-base/bg-surface (WCAG AA normal text, MISSION-093). */
-  --text-tertiary: #8a8a84;
-  --accent: #e08a4c;
-  --accent-hover: #eea060;
-  --accent-soft: #3a2a1f;
+  --text-tertiary: #a3b4ba;
+  --accent: #ffc857;
+  --accent-hover: #ffd57f;
+  --accent-soft: #4a3a14;
   --ok: #7bc47f;
   --warn: #d9a441;
   --danger: #e57373;
@@ -135,7 +152,7 @@
 
 /* ---------------------------------------------------------------------------
  * Accent color personalization (user freedom layer).
- * The classic terracotta is the default; the data-accent attribute swaps the
+ * The classic lamp amber is the default; the data-accent attribute swaps the
  * accent triad per theme with AA-contrast pairs curated by hand.
  * ------------------------------------------------------------------------- */
 :root[data-accent="ocean"] {

@@ -15,6 +15,18 @@
       "shape": "percent: number | null; completed: number; total: number; next_label: string | null; next_node_id: string | null"
     },
     {
+      "name": "LogQuestion",
+      "shape": "source_id: string; title: string; candidate: { media_id: string; title: string }"
+    },
+    {
+      "name": "LogSyncReport",
+      "shape": "added: string[]; updated: string[]; questions: LogQuestion[]; failed: { file: string; reason: string }[]"
+    },
+    {
+      "name": "ReadingHistory",
+      "shape": "total_seconds: number; total_chars: number; days: { date: string; seconds: number; chars: number }[]; sessions: { started_at: string; seconds: number; chars: number }[]; session_count: number; synced_at: string | null"
+    },
+    {
       "name": "ReviewView",
       "shape": "media_id: string; rating: number | null; review: string | null; short_review: string | null; notes: string | null; favorite: boolean; is_spoiler: boolean; moods: string[]; pace: string | null; content_warnings: string[]; warnings_acknowledged_at: string | null; created_at: string; updated_at: string"
     },
@@ -668,6 +680,12 @@
       "doc": "MISSION-167 - replace or clear a media's cover. The new cover becomes a fresh asset in the image pipeline (downloaded once, cached for offline use) and the previous asset is disposed of (row and cached file) unless something still references it; `url: null` clears the cover. Resolves with the resolved cover view or null when cleared; rejects with an AppError string."
     },
     {
+      "name": "media_set_banner",
+      "args": { "id": "string", "url": "string | null" },
+      "returns": "AssetView | null",
+      "doc": "Replace or clear a media's wide background picture; the same rules as `media_set_cover`."
+    },
+    {
       "name": "assets_resolve",
       "args": { "asset_ids": "string[]" },
       "returns": "AssetView[]",
@@ -719,6 +737,42 @@
       },
       "returns": "TrackingView",
       "doc": "Apply a status transition for one media (status engine applies, incl. the Repeat guard and started/finished stamps). Resolves with the updated row or rejects with an AppError string."
+    },
+    {
+      "name": "tracking_set_position",
+      "args": { "media_id": "string", "position": "number" },
+      "returns": "ProgressSummary",
+      "doc": "Set the chapter/episode counter of a title that has no chapter rows and run the auto-status rule. Resolves with the refreshed progress summary or rejects with an AppError string."
+    },
+    {
+      "name": "reading_log_folder",
+      "args": {},
+      "returns": "string | null",
+      "doc": "The folder watched for e-reader reading logs, or null when none is set."
+    },
+    {
+      "name": "reading_log_set_folder",
+      "args": { "path": "string | null" },
+      "returns": "void",
+      "doc": "Watch another folder for e-reader reading logs, or stop with null. Rejects with an AppError string when the folder does not exist."
+    },
+    {
+      "name": "reading_log_sync",
+      "args": {},
+      "returns": "LogSyncReport",
+      "doc": "Apply every new or changed e-reader log in the watched folder. Resolves with what was added, updated, needs the user's choice or failed."
+    },
+    {
+      "name": "reading_log_resolve",
+      "args": { "source_id": "string", "media_id": "string | null" },
+      "returns": "void",
+      "doc": "Link a log's book to a library title, or add it as a new title with null."
+    },
+    {
+      "name": "reading_history",
+      "args": { "media_id": "string | null" },
+      "returns": "ReadingHistory",
+      "doc": "Reading time per day plus the latest sessions, for one title or (with null) the whole library."
     },
     {
       "name": "tracking_set_auto_track",

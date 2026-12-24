@@ -52,8 +52,12 @@ pub async fn log_status_transition(
     log_tracking(pool, media_id, None, kind, &meta).await;
 }
 
-/// Log a per-node progress mark (`progress`).
+/// Log a per-node progress mark (`progress`). Clearing a mark is not progress:
+/// the calendar and the yearly recap count every row of this kind.
 pub async fn log_progress(pool: &SqlitePool, media_id: &str, node_id: &str, state: &str) {
+    if state == "unread" {
+        return;
+    }
     let meta = serde_json::json!({ "state": state });
     log_tracking(pool, media_id, Some(node_id), "progress", &meta).await;
 }

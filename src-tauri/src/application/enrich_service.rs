@@ -88,7 +88,10 @@ impl EnrichService {
             .get_details(&provider, &provider_id, &token)
             .await?;
 
-        let changes = self.diff(&stored, &provider, &details).await?;
+        let external_ids = self
+            .fresh_external_ids(&stored, &provider, &provider_id, &details)
+            .await?;
+        let changes = self.diff(&stored, &external_ids, &details).await?;
 
         // A field the user edited by hand is not the provider's to change
         // (MISSION-161). Split the diff instead of merging silently: what the
@@ -116,7 +119,7 @@ impl EnrichService {
             media_repo::stamp_metadata_refreshed(&self.pool, media_id, &refreshed_at).await?;
         } else {
             let mut fresh = self
-                .build_fresh(&stored, &provider, &provider_id, &details, &refreshed_at)
+                .build_fresh(&stored, &provider, external_ids, &details, &refreshed_at)
                 .await?;
             apply_overrides(&mut fresh, &stored, &overrides);
             media_repo::update(&self.pool, &fresh).await?;
@@ -139,7 +142,7 @@ impl EnrichService {
         &self,
         stored: &MediaRecord,
         provider: &str,
-        provider_id: &str,
+        external_ids: Vec<media_repo::ExternalId>,
         details: &ProviderMedia,
         refreshed_at: &str,
     ) -> Result<MediaRecord, AppError> {
@@ -160,29 +163,6 @@ impl EnrichService {
         let mut tags = media_repo::personal_tag_ids(&self.pool, &stored.id).await?;
         for tag in &details.tags {
             tags.push(media_repo::ensure_domain_tag(&self.pool, tag).await?);
-        }
-
-        let mut external_ids = Vec::new();
-        if let Ok(pid) = ProviderId::new(provider) {
-            if let Ok(own) =
-                DomainExternalId::new(pid, provider_id.to_string(), details.url.clone())
-            {
-                external_ids.push(media_repo::ExternalId {
-                    provider: own.provider().as_str().to_string(),
-                    ext_id: own.value().to_string(),
-                    url: own.url().map(str::to_string),
-                });
-            }
-        }
-        for ext in &details.external_ids {
-            if ext.provider().as_str() == provider {
-                continue;
-            }
-            external_ids.push(media_repo::ExternalId {
-                provider: ext.provider().as_str().to_string(),
-                ext_id: ext.value().to_string(),
-                url: ext.url().map(str::to_string),
-            });
         }
 
         Ok(MediaRecord {
@@ -226,13 +206,51 @@ impl EnrichService {
         })
     }
 
+    /// The external-id set a refresh stores: this provider's own id, the ids it
+    /// reports, and every stored id of a provider it does not mention (those
+    /// came from elsewhere and are not its to drop). One id per provider, and
+    /// never an id that already belongs to another library title.
+    async fn fresh_external_ids(
+        &self,
+        stored: &MediaRecord,
+        provider: &str,
+        provider_id: &str,
+        details: &ProviderMedia,
+    ) -> Result<Vec<media_repo::ExternalId>, AppError> {
+        let own = ProviderId::new(provider)
+            .and_then(|pid| {
+                DomainExternalId::new(pid, provider_id.to_string(), details.url.clone())
+            })
+            .ok();
+        let reported = own
+            .iter()
+            .chain(&details.external_ids)
+            .map(|ext| media_repo::ExternalId {
+                provider: ext.provider().as_str().to_string(),
+                ext_id: ext.value().to_string(),
+                url: ext.url().map(str::to_string),
+            });
+        let mut fresh: Vec<media_repo::ExternalId> = Vec::new();
+        for ext in reported.chain(stored.external_ids.iter().cloned()) {
+            if fresh.iter().any(|known| known.provider == ext.provider) {
+                continue;
+            }
+            let owner =
+                media_repo::find_by_external_id(&self.pool, &ext.provider, &ext.ext_id).await?;
+            if owner.is_none_or(|owner| owner == stored.id) {
+                fresh.push(ext);
+            }
+        }
+        Ok(fresh)
+    }
+
     /// Compute the before/after diff between the stored record and fresh
     /// provider details. Only provider-owned fields are compared; personal
     /// tags and asset ids never appear here.
     async fn diff(
         &self,
         stored: &MediaRecord,
-        provider: &str,
+        external_ids: &[media_repo::ExternalId],
         details: &ProviderMedia,
     ) -> Result<Vec<EnrichChange>, AppError> {
         let mut changes = Vec::new();
@@ -367,13 +385,17 @@ impl EnrichService {
         let before_tags = self.domain_tag_labels(&stored.tags).await?;
         push_set(&mut changes, "tags", before_tags, details.tags.clone());
 
-        let before_ext: Vec<String> = stored
-            .external_ids
-            .iter()
-            .map(|e| format!("{}:{}", e.provider, e.ext_id))
-            .collect();
-        let after_ext = external_id_labels(provider, details);
-        push_set(&mut changes, "external_ids", before_ext, after_ext);
+        let labels = |ids: &[media_repo::ExternalId]| -> Vec<String> {
+            ids.iter()
+                .map(|e| format!("{}:{}", e.provider, e.ext_id))
+                .collect()
+        };
+        push_set(
+            &mut changes,
+            "external_ids",
+            labels(&stored.external_ids),
+            labels(external_ids),
+        );
 
         Ok(changes)
     }
@@ -405,18 +427,6 @@ impl EnrichService {
             })
             .collect())
     }
-}
-
-/// The external-id set a refresh would store: the own `(provider, provider_id)`
-/// pair plus the provider-surfaced ids (own provider skipped to avoid dupes).
-fn external_id_labels(provider: &str, details: &ProviderMedia) -> Vec<String> {
-    let mut labels = vec![format!("{provider}:{}", details.provider_id)];
-    for ext in &details.external_ids {
-        if ext.provider().as_str() != provider {
-            labels.push(format!("{}:{}", ext.provider().as_str(), ext.value()));
-        }
-    }
-    labels
 }
 
 /// The fields a hand edit may pin — exactly what `MediaService::update_media`
@@ -477,7 +487,9 @@ fn push_set(changes: &mut Vec<EnrichChange>, field: &str, before: Vec<String>, a
     let mut before = before;
     let mut after = after;
     before.sort();
+    before.dedup();
     after.sort();
+    after.dedup();
     push_scalar(
         changes,
         field,
@@ -689,6 +701,63 @@ mod tests {
             },
             "own external id preserved"
         );
+
+        pool.close().await;
+        cleanup_files(&path);
+    }
+
+    /// Ids from other sources are not this provider's to drop, an id another
+    /// title owns must not fail the refresh, and repeats in a payload are fine.
+    #[tokio::test]
+    async fn refresh_keeps_foreign_ids_and_tolerates_messy_payloads() {
+        let (pool, path) = migrated_pool("enrich_foreign_ids.db").await;
+        seed_media(&pool, "m-1", "Sword of the Dawn").await;
+        for (media, provider, ext) in [("m-1", "novelreader", "book-1"), ("m-2", "mal", "7")] {
+            if media == "m-2" {
+                sqlx::query(
+                    "INSERT INTO media (id, content_type, title_main, created_at, updated_at) \
+                     VALUES ('m-2', 'novel', 'Other', 'x', 'x')",
+                )
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            sqlx::query(
+                "INSERT INTO media_external_id (media_id, provider, ext_id) VALUES (?, ?, ?)",
+            )
+            .bind(media)
+            .bind(provider)
+            .bind(ext)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let mut payload = details("x1", "Sword of the Dawn", Some(120), None);
+        payload.genres = vec!["Fantasy".into(), "fantasy".into()];
+        payload.alt_titles = vec!["Alt".into(), "Alt".into()];
+        payload.external_ids =
+            vec![
+                DomainExternalId::new(ProviderId::new("mal").unwrap(), "7".to_string(), None)
+                    .unwrap(),
+            ];
+        let provider: Arc<dyn Provider> = Arc::new(FakeProvider {
+            id: "fake".into(),
+            behavior: Mutex::new(Behavior::Ok(Box::new(payload))),
+        });
+
+        EnrichService::new(pool.clone(), coord(provider))
+            .enrich_from_provider("m-1")
+            .await
+            .expect("enrich");
+
+        let stored = media_repo::get(&pool, "m-1").await.unwrap().unwrap();
+        let ids: Vec<&str> = stored
+            .external_ids
+            .iter()
+            .map(|e| e.provider.as_str())
+            .collect();
+        assert_eq!(ids, ["fake", "novelreader"]);
+        assert_eq!(stored.ch_count, Some(120));
 
         pool.close().await;
         cleanup_files(&path);

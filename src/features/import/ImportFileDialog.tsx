@@ -41,10 +41,10 @@ const SELECT_CLASSES =
   "transition-colors duration-150 ease-out hover:border-accent focus-visible:outline-none";
 
 const CSV_DELIMITERS = [
-  { value: ",", label: "Comma (,)" },
-  { value: "\t", label: "Tab (\\t)" },
-  { value: ";", label: "Semicolon (;)" },
-  { value: "|", label: "Pipe (|)" },
+  { value: ",", key: "delimiterComma" },
+  { value: "\t", key: "delimiterTab" },
+  { value: ";", key: "delimiterSemicolon" },
+  { value: "|", key: "delimiterPipe" },
 ];
 
 const PREVIEW_ROW_SIZE = 48;
@@ -165,7 +165,7 @@ export function ImportFileDialog({ trigger }: ImportFileDialogProps) {
   const [open, setOpen] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
   const [source, setSource] = useState<string | null>(null);
-  const [kind, setKind] = useState<ImportFileKind | null>(null);
+
   const [delimiter, setDelimiter] = useState(",");
   const [separator, setSeparator] = useState(",");
   const [mapping, setMapping] = useState<CsvMapping>(defaultMapping);
@@ -173,9 +173,7 @@ export function ImportFileDialog({ trigger }: ImportFileDialogProps) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
   const detectQuery = useImportDetect(source ?? "", source !== null);
-  useEffect(() => {
-    if (detectQuery.data) setKind(detectQuery.data as ImportFileKind);
-  }, [detectQuery.data]);
+  const kind = source !== null ? ((detectQuery.data as ImportFileKind | undefined) ?? null) : null;
 
   const taskQuery = useImportTask(taskId);
   const task = taskQuery.data;
@@ -188,7 +186,6 @@ export function ImportFileDialog({ trigger }: ImportFileDialogProps) {
     if (value) {
       setFileName(null);
       setSource(null);
-      setKind(null);
       setDelimiter(",");
       setSeparator(",");
       setMapping(defaultMapping());
@@ -206,9 +203,11 @@ export function ImportFileDialog({ trigger }: ImportFileDialogProps) {
       const text = typeof reader.result === "string" ? reader.result : "";
       setFileName(file.name);
       setSource(text);
-      setKind(null);
+      // The columns of the previous file mean nothing in this one.
+      setMapping(defaultMapping());
       setTaskId(null);
     };
+    reader.onerror = () => toast.error({ title: t("import.readError") });
     reader.readAsText(file);
   };
 
@@ -363,7 +362,7 @@ export function ImportFileDialog({ trigger }: ImportFileDialogProps) {
                   >
                     {CSV_DELIMITERS.map((option) => (
                       <option key={option.value} value={option.value}>
-                        {option.label}
+                        {t(`import.${option.key}`)}
                       </option>
                     ))}
                   </select>

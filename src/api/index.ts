@@ -13,3 +13,4 @@ export * from "./ipc.generated";
 export * from "./api";
 export * from "./queryKeys";
 export { createQueryClient, queryClient } from "./queryClient";
+export { invalidateLibrary } from "./invalidate";

@@ -12,7 +12,9 @@ edition = "2021"
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "mylore_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop only: `staticlib`/`cdylib` are for mobile, and MinGW cannot link a
+# cdylib this large ("export ordinal too large").
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -40,7 +42,7 @@ async-trait = "0.1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "form", "native-tls"] }
 unicode-normalization = "0.1.25"
 uuid = { version = "1", features = ["v4"] }
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
 scraper = "0.27"
 csv = "1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
@@ -52,6 +54,13 @@ getrandom = { version = "0.4.3", optional = true }
 # webpki roots keeps this off OpenSSL (db-encryption vendors its own).
 nostr-sdk = { version = "0.45.3", optional = true, default-features = false, features = [
     "rustls-tls-webpki-roots",
+] }
+
+# Seals saved API keys for the current Windows account (DPAPI).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
 ] }
 
 [features]

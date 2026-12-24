@@ -1,53 +1,44 @@
-import { useState } from "react";
-import { Search } from "lucide-react";
-import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { useEffect, useState } from "react";
+import { Search, Sparkles } from "lucide-react";
+import { NavLink, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
-import { Segmented } from "@/components/ui";
 import { NAV_ITEMS } from "@/navigation";
-import { THEME_CHOICES } from "@/themes/preferences";
-import { usePreferences } from "@/preferences/usePreferences";
-import { LanguageSwitcher } from "./LanguageSwitcher";
+import { cn } from "@/lib/cn";
+import { dateLocale } from "@/lib/format";
+import { TaskCenter } from "@/features/tasks/TaskCenter";
+import { Button, Popover, PopoverContent, PopoverTrigger } from "@/components/ui";
+import { LookPanel } from "@/preferences/LookPanel";
+import { MainMenu } from "./MainMenu";
 
-/* DESIGN_SYSTEM.md — Top bar: current page title + global actions (local
-   search, locale, theme). Fully translated (MISSION-033). The search field
-   navigates to /search?q= (MISSION-043); while on the search page it mirrors
-   the URL query so results and the box stay in sync. The input is remounted
-   (via `key`) whenever the URL query changes so no effect is needed to sync.
+/* DESIGN_SYSTEM.md — Top bar: the main menu, the sections used every day,
+   library search, running tasks (MISSION-155) and the time. The
+   search field navigates to /search?q= (MISSION-043); while on the search page
+   it mirrors the URL query (it is remounted through `key` when that changes).
+   Theme and language live in Settings. */
 
-   MISSION-158 — the theme switcher writes through `usePreferences`, not
-   `useTheme().applyPreference`: the latter only applied the theme and mirrored
-   the boot cache, never the settings store, so a theme picked from here was
-   reverted on the next launch. */
+/** One press away; the rest live in the main menu. */
+const EVERYDAY = new Set(["dashboard", "library", "discover", "collections", "stats"]);
 
-function HeaderSearch() {
+function HeaderSearch({ urlQuery }: { urlQuery: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const location = useLocation();
-  const [searchParams] = useSearchParams();
-  const onSearchPage = location.pathname === "/search";
-  const urlQuery = onSearchPage ? (searchParams.get("q") ?? "") : "";
   const [draft, setDraft] = useState(urlQuery);
-
-  const submit = () => {
-    const trimmed = draft.trim();
-    if (!trimmed) return;
-    navigate({ pathname: "/search", search: `?q=${encodeURIComponent(trimmed)}` });
-  };
 
   return (
     <form
       role="search"
-      className="flex min-w-0 flex-1 max-w-xs items-center gap-2 rounded-md border border-border-subtle bg-bg-surface px-3 py-1.5 transition-colors duration-150 ease-out focus-within:border-accent"
+      className="flex w-60 min-w-0 items-center gap-2 rounded-full bg-text-primary/10 px-4 py-1.5 transition-colors duration-150 ease-out focus-within:bg-text-primary/12 focus-within:ring-2 focus-within:ring-accent"
       onSubmit={(event) => {
         event.preventDefault();
-        submit();
+        const trimmed = draft.trim();
+        if (!trimmed) return;
+        navigate({ pathname: "/search", search: `?q=${encodeURIComponent(trimmed)}` });
       }}
     >
-      <Search size={14} aria-hidden="true" className="shrink-0 text-text-tertiary" />
+      <Search size={15} aria-hidden="true" className="shrink-0 text-text-secondary" />
       <input
-        key={urlQuery}
         type="search"
-        defaultValue={urlQuery}
+        value={draft}
         onChange={(event) => setDraft(event.target.value)}
         placeholder={t("search.placeholder")}
         aria-label={t("search.inputLabel")}
@@ -57,32 +48,79 @@ function HeaderSearch() {
   );
 }
 
-export function TopBar() {
-  const location = useLocation();
+function Clock() {
   const { t } = useTranslation();
-  const { preferences, setTheme } = usePreferences();
-  const current = NAV_ITEMS.find((item) => item.path === location.pathname);
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 10_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <time
+      dateTime={now.toISOString()}
+      title={t("shell.clock")}
+      className="shrink-0 whitespace-nowrap font-title text-lg font-medium tabular-nums text-text-primary"
+    >
+      {now.toLocaleTimeString(dateLocale(), { hour: "numeric", minute: "2-digit" })}
+    </time>
+  );
+}
+
+function LookButton() {
+  const { t } = useTranslation();
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="sm" aria-label={t("look.title")} title={t("look.title")}>
+          <Sparkles size={17} aria-hidden="true" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        className="max-h-[var(--radix-popover-content-available-height)] w-80 overflow-y-auto p-5"
+      >
+        <LookPanel />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function TopBar() {
+  const { t } = useTranslation();
+  const { pathname } = useLocation();
+  const [searchParams] = useSearchParams();
+  const urlQuery = pathname === "/search" ? (searchParams.get("q") ?? "") : "";
+  // Pages about one title, collection or group carry their own heading.
+  const current = NAV_ITEMS.find((item) => item.path === pathname);
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-5">
-      <h1 className="min-w-0 truncate text-md font-semibold text-text-primary">
-        {current ? t(`nav.${current.key}`) : t("shell.brand")}
-      </h1>
-
-      <HeaderSearch />
-
-      <div className="flex shrink-0 items-center gap-2">
-        <LanguageSwitcher />
-        <Segmented
-          aria-label={t("a11y.theme")}
-          value={preferences.theme}
-          onChange={setTheme}
-          options={THEME_CHOICES.map((choice) => ({
-            value: choice,
-            label: t(`theme.${choice}`),
-          }))}
-        />
-      </div>
+    <header className="relative flex h-16 shrink-0 items-center gap-4 px-gutter">
+      <MainMenu />
+      {current ? <h1 className="sr-only">{t(`nav.${current.key}`)}</h1> : null}
+      <nav aria-label={t("a11y.navTitle")} className="flex min-w-0 items-center gap-6">
+        {NAV_ITEMS.filter((item) => EVERYDAY.has(item.key) || item === current).map((item) => (
+          <NavLink
+            key={item.path}
+            to={item.path}
+            viewTransition
+            className={({ isActive }) =>
+              cn(
+                "whitespace-nowrap rounded-sm py-1 font-title transition-colors duration-150 ease-out",
+                isActive
+                  ? "text-md font-bold text-text-primary"
+                  : "hidden text-base font-medium text-text-secondary hover:text-text-primary lg:block",
+              )
+            }
+          >
+            {t(`nav.${item.key}`)}
+          </NavLink>
+        ))}
+      </nav>
+      <span className="flex-1" />
+      <LookButton />
+      <TaskCenter />
+      <HeaderSearch key={urlQuery} urlQuery={urlQuery} />
+      <Clock />
     </header>
   );
 }

@@ -270,8 +270,9 @@ pub async fn reading_group_export(
     group_id: Option<String>,
 ) -> Result<GroupExportReport, AppError> {
     info!(path, "reading_group_export invoked");
+    let path = crate::infrastructure::db::validate_ipc_path(&path)?;
     ReadingGroupService::new(state.inner().clone())
-        .write_state(std::path::Path::new(&path), group_id.as_deref())
+        .write_state(&path, group_id.as_deref())
         .await
 }
 

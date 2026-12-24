@@ -53,11 +53,11 @@ function ProviderRow({
 
   const handleSaveKey = () => {
     if (!hasKeyInput) return;
-    setKeyValue("");
     setKey.mutate(
       { provider: row.provider, apiKey: keyValue },
       {
         onSuccess: () => {
+          setKeyValue("");
           setKeyError(false);
         },
         onError: (error) => {
@@ -96,7 +96,12 @@ function ProviderRow({
           aria-label={t(row.enabled ? "settings.providersDisable" : "settings.providersEnable", {
             name: row.name,
           })}
-          onCheckedChange={(enabled) => toggle.mutate({ provider: row.provider, enabled })}
+          onCheckedChange={(enabled) =>
+            toggle.mutate(
+              { provider: row.provider, enabled },
+              { onError: () => toast.error({ title: t("settings.saveFailed") }) },
+            )
+          }
         />
       </div>
 
@@ -108,7 +113,16 @@ function ProviderRow({
               variant={row.has_key ? "secondary" : "primary"}
               size="sm"
               disabled={connecting}
-              onClick={() => connect?.mutate()}
+              onClick={() =>
+                connect?.mutate(undefined, {
+                  onError: (error) =>
+                    toast.error({
+                      title: t("settings.providersOauthFailed", {
+                        message: error instanceof Error ? error.message : String(error),
+                      }),
+                    }),
+                })
+              }
             >
               <PlugZap size={14} aria-hidden="true" />
               {connecting

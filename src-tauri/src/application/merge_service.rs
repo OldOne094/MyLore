@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
+use crate::application::trash_service::{collection_members_for, CollectionMemberBackup, SideRows};
 use crate::domain::normalize::fold_title;
 use crate::error::AppError;
 use crate::infrastructure::repositories::media::{self, AltTitle, MediaRecord};
@@ -77,6 +78,18 @@ pub struct MergeTrashPayload {
     pub duplicate_review: Option<review::ReviewRecord>,
     #[serde(default)]
     pub duplicate_tracking: Option<tracking::TrackingRecord>,
+    /// The duplicate's memberships with their positions.
+    #[serde(default)]
+    pub collections: Vec<CollectionMemberBackup>,
+    /// Collections the survivor joined only through this merge.
+    #[serde(default)]
+    pub added_collection_ids: Vec<String>,
+    /// Relations (from_id, relation) that point at the survivor only through
+    /// this merge.
+    #[serde(default)]
+    pub added_relations: Vec<(String, String)>,
+    #[serde(default)]
+    pub side: SideRows,
 }
 
 /// Merge use-cases.
@@ -146,6 +159,24 @@ impl MergeService {
         let duplicate_review = review::get(&self.pool, duplicate_id).await?;
         let duplicate_tracking = tracking::get_tracking(&self.pool, duplicate_id).await?;
 
+        let collections = collection_members_for(&self.pool, duplicate_id).await?;
+        let survivor_collections = collection_ids_of(&self.pool, survivor_id).await?;
+        let added_collection_ids: Vec<String> = collection_ids
+            .iter()
+            .filter(|id| !survivor_collections.contains(id))
+            .cloned()
+            .collect();
+        let side = SideRows::load(&self.pool, duplicate_id).await?;
+        let survivor_side = SideRows::load(&self.pool, survivor_id).await?;
+        let added_relations: Vec<(String, String)> = side
+            .incoming_relations
+            .iter()
+            .filter(|relation| {
+                relation.0 != survivor_id && !survivor_side.incoming_relations.contains(relation)
+            })
+            .cloned()
+            .collect();
+
         // 1. Undo image and every mutation share one transaction: a failed merge
         //    leaves no stray trash row and no half-folded survivor
         //    (code-review #9).
@@ -159,6 +190,10 @@ impl MergeService {
             survivor_before: Some(survivor.clone()),
             duplicate_review,
             duplicate_tracking,
+            collections: collections.clone(),
+            added_collection_ids: added_collection_ids.clone(),
+            added_relations: added_relations.clone(),
+            side,
         };
         let trash_id = format!("t-{}", Uuid::new_v4());
         let mut tx = self.pool.begin().await?;
@@ -192,17 +227,41 @@ impl MergeService {
                 .execute(&mut *tx)
                 .await?;
         }
-        for collection_id in &collection_ids {
+        for member in collections
+            .iter()
+            .filter(|member| added_collection_ids.contains(&member.collection_id))
+        {
             sqlx::query(
-                "INSERT OR IGNORE INTO collection_member (collection_id, media_id, added_at) \
-                 VALUES (?, ?, ?)",
+                "INSERT INTO collection_member (collection_id, media_id, position, added_at) \
+                 VALUES (?, ?, ?, ?)",
             )
-            .bind(collection_id)
+            .bind(&member.collection_id)
             .bind(survivor_id)
-            .bind(&survivor.created_at)
+            .bind(member.position)
+            .bind(&member.added_at)
             .execute(&mut *tx)
             .await?;
         }
+        for (from_id, relation) in &added_relations {
+            sqlx::query("INSERT INTO media_relation (from_id, to_id, relation) VALUES (?, ?, ?)")
+                .bind(from_id)
+                .bind(survivor_id)
+                .bind(relation)
+                .execute(&mut *tx)
+                .await?;
+        }
+        // The reading history belongs to the title that stays.
+        sqlx::query("UPDATE activity SET media_id = ? WHERE media_id = ?")
+            .bind(survivor_id)
+            .bind(duplicate_id)
+            .execute(&mut *tx)
+            .await?;
+
+        sqlx::query("UPDATE OR IGNORE reading_session SET media_id = ? WHERE media_id = ?")
+            .bind(survivor_id)
+            .bind(duplicate_id)
+            .execute(&mut *tx)
+            .await?;
 
         // 3. Delete the duplicate first: that frees its provider ids so the
         //    survivor can absorb them without tripping (provider, ext_id).

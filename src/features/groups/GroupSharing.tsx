@@ -94,6 +94,7 @@ export function GroupSharing({ groupId, groupName, p2p, isOwner }: GroupSharingP
         onError: () => toast.error({ title: t("groupsPage.importErrorToast") }),
       });
     };
+    reader.onerror = () => toast.error({ title: t("groupsPage.importErrorToast") });
     reader.readAsText(file);
   };
 
@@ -237,7 +238,7 @@ export function GroupSharing({ groupId, groupName, p2p, isOwner }: GroupSharingP
       </div>
 
       <Dialog open={confirmRotate} onOpenChange={setConfirmRotate}>
-        <DialogContent>
+        <DialogContent closeLabel={t("a11y.close")}>
           <DialogTitle>{t("groupsPage.rotateTitle")}</DialogTitle>
           <p className="mt-2 text-sm text-text-secondary">{t("groupsPage.rotateBody")}</p>
           <div className="mt-6 flex justify-end gap-2">

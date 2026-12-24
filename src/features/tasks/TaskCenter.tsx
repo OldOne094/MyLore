@@ -6,7 +6,7 @@ import type { TaskSnapshot } from "@/api";
 
 /* MISSION-155 — the task centre. Background work used to be visible only from
    the dialog that started it: close the dialog and a running import/backup/sync
-   became invisible, while `task_list` sat unused on the Rust side. The status bar
+   became invisible, while `task_list` sat unused on the Rust side. The top bar
    now carries the live count and a panel with every task this session spawned. */
 
 const STATE_VARIANTS: Record<string, BadgeVariant> = {
@@ -30,7 +30,7 @@ export function TaskCenter() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="ghost" className="h-6 px-2 text-xs">
+        <Button size="sm" variant="ghost" className="shrink-0">
           {t("shell.tasks.label")}
           {live > 0 ? (
             <span
@@ -42,7 +42,7 @@ export function TaskCenter() {
           ) : null}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-96">
+      <PopoverContent align="end" className="w-96">
         <h2 className="text-sm font-semibold text-text-primary">{t("shell.tasks.heading")}</h2>
         {tasks.length === 0 ? (
           <p className="mt-2 text-sm text-text-secondary">{t("shell.tasks.empty")}</p>

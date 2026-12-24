@@ -135,26 +135,50 @@ pub async fn delete_tracking(pool: &SqlitePool, media_id: &str) -> Result<(), Ap
     Ok(())
 }
 
+/// Re-marking a consumed node keeps the date it was first consumed (a range
+/// mark over read chapters must not move them all to today), and a mark that
+/// carries no note/rating leaves the stored ones alone.
+const UPSERT_PROGRESS: &str =
+    "INSERT INTO node_progress (node_id, state, read_at, note, rating, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(node_id) DO UPDATE SET
+       state = excluded.state,
+       read_at = CASE WHEN excluded.state IN ('read', 'watched')
+                       AND node_progress.state IN ('read', 'watched')
+                      THEN COALESCE(node_progress.read_at, excluded.read_at)
+                      ELSE excluded.read_at END,
+       note = COALESCE(excluded.note, node_progress.note),
+       rating = COALESCE(excluded.rating, node_progress.rating),
+       updated_at = excluded.updated_at";
+
 /// Insert or update progress for one node.
 pub async fn set_progress(pool: &SqlitePool, p: &NodeProgress) -> Result<(), AppError> {
-    sqlx::query(
-        "INSERT INTO node_progress (node_id, state, read_at, note, rating, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(node_id) DO UPDATE SET
-           state = excluded.state,
-           read_at = excluded.read_at,
-           note = excluded.note,
-           rating = excluded.rating,
-           updated_at = excluded.updated_at",
-    )
-    .bind(&p.node_id)
-    .bind(&p.state)
-    .bind(&p.read_at)
-    .bind(&p.note)
-    .bind(p.rating)
-    .bind(&p.updated_at)
-    .execute(pool)
-    .await?;
+    sqlx::query(UPSERT_PROGRESS)
+        .bind(&p.node_id)
+        .bind(&p.state)
+        .bind(&p.read_at)
+        .bind(&p.note)
+        .bind(p.rating)
+        .bind(&p.updated_at)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// [`set_progress`] inside the caller's transaction.
+pub async fn set_progress_in_tx<'e>(
+    tx: &mut sqlx::Transaction<'e, sqlx::Sqlite>,
+    p: &NodeProgress,
+) -> Result<(), AppError> {
+    sqlx::query(UPSERT_PROGRESS)
+        .bind(&p.node_id)
+        .bind(&p.state)
+        .bind(&p.read_at)
+        .bind(&p.note)
+        .bind(p.rating)
+        .bind(&p.updated_at)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 
@@ -182,24 +206,7 @@ pub async fn set_progress_many(
     let mut tx = pool.begin().await?;
     let mut written = Vec::with_capacity(rows.len());
     for progress in rows {
-        sqlx::query(
-            "INSERT INTO node_progress (node_id, state, read_at, note, rating, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?)
-             ON CONFLICT(node_id) DO UPDATE SET
-               state = excluded.state,
-               read_at = excluded.read_at,
-               note = excluded.note,
-               rating = excluded.rating,
-               updated_at = excluded.updated_at",
-        )
-        .bind(&progress.node_id)
-        .bind(&progress.state)
-        .bind(&progress.read_at)
-        .bind(&progress.note)
-        .bind(progress.rating)
-        .bind(&progress.updated_at)
-        .execute(&mut *tx)
-        .await?;
+        set_progress_in_tx(&mut tx, progress).await?;
         written.push(progress.node_id.clone());
     }
     tx.commit().await?;
@@ -288,6 +295,18 @@ pub async fn node_ticks_for_media(
 /// reason about.
 const UNIT_KINDS: &str = "'episode','chapter','node'";
 
+/// States that take a unit out of the "next" queue. A skipped unit was passed
+/// over on purpose, so it is not offered again.
+const DONE_STATES: &str = "'read','watched','skipped'";
+
+/// Reading order of countable units (`cn`) with their parent (`p`): seasons and
+/// volumes first in their own order — episode numbers restart in each — then
+/// units with no parent, then specials.
+/// shortcut: looks one level up, extend if trees ever nest deeper.
+const UNIT_ORDER: &str = "(COALESCE(p.is_special, 0) = 1 \
+      OR (p.kind = 'season' AND p.position <= 0)), \
+     p.position IS NULL, p.position, cn.position, cn.id";
+
 /// A media's progress summary for library lists (MISSION-049). Weights are
 /// unit counts — pages for books, else one per node — matching the domain
 /// progress engine, plus the next not-yet-consumed countable node in display
@@ -316,8 +335,9 @@ pub struct NextUnitRow {
 /// Weighted progress summaries for a set of media ids, computed in two batched
 /// queries — one aggregate (weights per media) and one windowed "first unread
 /// node" — so a whole library list resolves in a constant number of queries
-/// regardless of how many media match. Media without countable nodes (or
-/// unknown ids) simply produce no row.
+/// regardless of how many media match. Media without countable nodes fall back
+/// to their position counter ([`position_rows`]); with neither (or for unknown
+/// ids) there is no row.
 pub async fn progress_summaries(
     pool: &SqlitePool,
     media_ids: &[String],
@@ -369,13 +389,13 @@ pub async fn progress_summaries(
             "WITH ranked AS ( \
                SELECT cn.id, cn.kind, cn.number, cn.position, cn.media_id, \
                       ROW_NUMBER() OVER (PARTITION BY cn.media_id \
-                        ORDER BY cn.position, cn.id) AS rn \
+                        ORDER BY {UNIT_ORDER}) AS rn \
                FROM content_node cn \
-               JOIN media m ON m.id = cn.media_id \
+               LEFT JOIN content_node p ON p.id = cn.parent_id \
                LEFT JOIN node_progress np ON np.node_id = cn.id \
                WHERE cn.media_id IN ({placeholders}) \
                  AND cn.kind IN ({UNIT_KINDS}) \
-                 AND COALESCE(np.state, 'unread') NOT IN ('read', 'watched') \
+                 AND COALESCE(np.state, 'unread') NOT IN ({DONE_STATES}) \
              ) \
              SELECT media_id, id, kind, number, position FROM ranked WHERE rn = 1"
         );
@@ -392,27 +412,137 @@ pub async fn progress_summaries(
                 entry.next_position = row.get(4);
             }
         }
+
+        for row in position_rows(pool, chunk).await? {
+            // More chapters than the known count means the count is stale.
+            let total = row.total.map_or(0, |total| total.max(row.position));
+            let has_next = total == 0 || row.position < total || !row.finished;
+            summaries
+                .entry(row.media_id.clone())
+                .or_insert(MediaProgressSummary {
+                    media_id: row.media_id,
+                    content_type: row.content_type,
+                    total_weight: total,
+                    completed_weight: row.position,
+                    next_node_id: None,
+                    next_kind: has_next.then(|| row.unit_kind.to_string()),
+                    next_number: None,
+                    next_position: has_next.then_some(row.position + 1),
+                });
+        }
     }
     Ok(summaries.into_values().collect())
 }
 
+/// Progress of a media that has no chapter/episode rows: the plain "chapter 12"
+/// counter on its tracking row against the count its metadata carries.
+#[derive(Debug, Clone)]
+pub struct PositionRow {
+    pub media_id: String,
+    pub content_type: String,
+    /// `episode` or `chapter`.
+    pub unit_kind: &'static str,
+    pub position: i64,
+    pub total: Option<i64>,
+    /// The work itself is finished, so its count will not grow.
+    pub finished: bool,
+}
+
+/// [`PositionRow`]s for the media in `ids` that have no countable nodes and
+/// know at least a position or a count. At most 500 ids (callers chunk).
+pub async fn position_rows(
+    pool: &SqlitePool,
+    ids: &[String],
+) -> Result<Vec<PositionRow>, AppError> {
+    let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+    let sql = format!(
+        "WITH counted AS ( \
+           SELECT m.id, m.content_type, m.pub_status, t.current_position, t.core_status, \
+                  m.content_type IN ('anime','tv','podcast') AS episodic, \
+                  NULLIF(CASE WHEN m.content_type IN ('anime','tv','podcast') \
+                    THEN m.ep_count ELSE m.ch_count END, 0) AS total \
+           FROM media m LEFT JOIN tracking t ON t.media_id = m.id \
+           WHERE m.id IN ({placeholders}) \
+             AND m.content_type NOT IN ('movie','game','music','other') \
+             AND NOT EXISTS (SELECT 1 FROM content_node cn \
+                             WHERE cn.media_id = m.id AND cn.kind IN ({UNIT_KINDS})) \
+         ) \
+         SELECT id, content_type, episodic, \
+                COALESCE(current_position, \
+                         CASE WHEN core_status = 'completed' THEN total END, 0), \
+                total, pub_status = 'completed' \
+         FROM counted WHERE current_position IS NOT NULL OR total IS NOT NULL"
+    );
+    let mut query = sqlx::query(&sql);
+    for id in ids {
+        query = query.bind(id.as_str());
+    }
+    Ok(query
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(|row| PositionRow {
+            media_id: row.get(0),
+            content_type: row.get(1),
+            unit_kind: if row.get::<bool, _>(2) {
+                "episode"
+            } else {
+                "chapter"
+            },
+            position: row.get(3),
+            total: row.get(4),
+            finished: row.get(5),
+        })
+        .collect())
+}
+
+/// How many countable nodes a media has.
+pub async fn count_units(pool: &SqlitePool, media_id: &str) -> Result<i64, AppError> {
+    let (n,): (i64,) = sqlx::query_as(&format!(
+        "SELECT COUNT(*) FROM content_node WHERE media_id = ? AND kind IN ({UNIT_KINDS})"
+    ))
+    .bind(media_id)
+    .fetch_one(pool)
+    .await?;
+    Ok(n)
+}
+
+/// Every countable node in reading order: (id, already read/watched/skipped).
+pub async fn units_in_order(
+    pool: &SqlitePool,
+    media_id: &str,
+) -> Result<Vec<(String, bool)>, AppError> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT cn.id, COALESCE(np.state, 'unread') IN ({DONE_STATES}) \
+         FROM content_node cn \
+         LEFT JOIN content_node p ON p.id = cn.parent_id \
+         LEFT JOIN node_progress np ON np.node_id = cn.id \
+         WHERE cn.media_id = ? AND cn.kind IN ({UNIT_KINDS}) \
+         ORDER BY {UNIT_ORDER}"
+    ))
+    .bind(media_id)
+    .fetch_all(pool)
+    .await?)
+}
+
 /// The first countable node of a media that is not yet consumed, in display
-/// order (position, then id), or `None` when everything is consumed or the
+/// order ([`UNIT_ORDER`]), or `None` when everything is consumed or the
 /// media has no countable nodes (MISSION-049 mark-next).
 pub async fn next_unread_unit(
     pool: &SqlitePool,
     media_id: &str,
 ) -> Result<Option<NextUnitRow>, AppError> {
-    let row = sqlx::query(
+    let row = sqlx::query(&format!(
         "SELECT cn.id, cn.kind, cn.number, cn.position \
          FROM content_node cn \
+         LEFT JOIN content_node p ON p.id = cn.parent_id \
          LEFT JOIN node_progress np ON np.node_id = cn.id \
          WHERE cn.media_id = ? \
-           AND cn.kind IN ('episode', 'chapter', 'node') \
-           AND COALESCE(np.state, 'unread') NOT IN ('read', 'watched') \
-         ORDER BY cn.position, cn.id \
-         LIMIT 1",
-    )
+           AND cn.kind IN ({UNIT_KINDS}) \
+           AND COALESCE(np.state, 'unread') NOT IN ({DONE_STATES}) \
+         ORDER BY {UNIT_ORDER} \
+         LIMIT 1"
+    ))
     .bind(media_id)
     .fetch_optional(pool)
     .await?;
@@ -514,6 +644,17 @@ pub async fn progress_stats(
                 completed_weight: row.get(2),
                 completed_minutes: row.get(3),
             });
+        }
+        for row in position_rows(pool, chunk).await? {
+            // Books are measured in pages; a chapter counter says nothing there.
+            if row.content_type != "book" {
+                rows.push(ProgressStatsRow {
+                    media_id: row.media_id,
+                    total_weight: row.total.map_or(0, |total| total.max(row.position)),
+                    completed_weight: row.position,
+                    completed_minutes: 0,
+                });
+            }
         }
     }
     Ok(rows)
@@ -999,9 +1140,9 @@ mod tests {
             .await
             .expect("next")
             .expect("has next");
-        assert_eq!(next.node_id, "e2", "skipped nodes are still 'next'");
+        assert_eq!(next.node_id, "e3", "a skipped node was passed over");
         assert_eq!(next.kind, "episode");
-        assert_eq!(next.number.as_deref(), Some("n2"));
+        assert_eq!(next.number.as_deref(), Some("n3"));
 
         let next = next_unread_unit(&pool, "m-nope").await.expect("next");
         assert!(next.is_none());

@@ -1,4 +1,5 @@
 import { Heart, Loader2, Plus, RefreshCcw, Star, X } from "lucide-react";
+import { formatDate } from "@/lib/format";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ReviewView } from "@/api";
@@ -57,15 +58,9 @@ const EMPTY_DRAFT: Draft = {
   content_warnings: [],
 };
 
-function formatDate(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
-}
-
 function ReviewSkeleton() {
   return (
-    <div role="status" aria-label="review" className="flex flex-col gap-6">
+    <div role="status" aria-busy="true" className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
         <Skeleton className="h-4 w-32" />
         <Skeleton className="h-10 w-64" />
@@ -170,8 +165,22 @@ export function ReviewTab({ mediaId }: { mediaId: string }) {
   };
 
   const handleClear = () => {
+    const removed = data;
     clear.mutate(mediaId, {
-      onSuccess: () => setDraft(EMPTY_DRAFT),
+      onSuccess: () => {
+        setDraft(EMPTY_DRAFT);
+        if (!removed) return;
+        toast.success({
+          title: t("review.clearedToast"),
+          action: {
+            label: t("trash.undo"),
+            onClick: () =>
+              save.mutate(removed, {
+                onError: () => toast.error({ title: t("review.saveErrorToast") }),
+              }),
+          },
+        });
+      },
       onError: () => toast.error({ title: t("review.clearErrorToast") }),
     });
   };

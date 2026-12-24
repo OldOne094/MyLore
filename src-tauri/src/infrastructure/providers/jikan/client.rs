@@ -129,72 +129,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn maps_429_to_rate_limited() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/anime"))
-            .respond_with(ResponseTemplate::new(429))
-            .mount(&server)
-            .await;
-
-        let err = client_with(&server)
-            .get::<serde_json::Value>("/anime", &[])
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            err,
-            ProviderError::RateLimited { provider, .. } if provider == PROVIDER_ID
-        ));
-    }
-
-    #[tokio::test]
-    async fn maps_404_to_not_found() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/anime/999999"))
-            .respond_with(ResponseTemplate::new(404))
-            .mount(&server)
-            .await;
-
-        let err = client_with(&server)
-            .get::<serde_json::Value>("/anime/999999", &[])
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ProviderError::NotFound { provider } if provider == PROVIDER_ID));
-    }
-
-    #[tokio::test]
-    async fn maps_503_to_provider_down() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/anime"))
-            .respond_with(ResponseTemplate::new(503))
-            .mount(&server)
-            .await;
-
-        let err = client_with(&server)
-            .get::<serde_json::Value>("/anime", &[])
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            err,
-            ProviderError::ProviderDown { provider, .. } if provider == PROVIDER_ID
-        ));
-    }
-
-    #[tokio::test]
-    async fn maps_invalid_json() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/anime"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
-            .mount(&server)
-            .await;
-
-        let err = client_with(&server)
-            .get::<serde_json::Value>("/anime", &[])
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ProviderError::InvalidResponse { .. }));
+    async fn failures_become_typed_errors() {
+        crate::infrastructure::providers::test_support::assert_failures_are_typed(
+            PROVIDER_ID,
+            |uri| async move {
+                JikanClient::with_endpoint(reqwest::Client::new(), uri)
+                    .get::<serde_json::Value>("/anime", &[])
+                    .await
+            },
+        )
+        .await;
     }
 }

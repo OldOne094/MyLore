@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { Button, EmptyState, Skeleton } from "@/components/ui";
 import { MonthlyTrendChart } from "@/features/stats/MonthlyTrendChart";
+import { dateLocale } from "@/lib/format";
 import { useRecapYearQuery, type RecapMedia, type YearRecap } from "./api";
 
 /* MISSION-082 — Year-in-review recap (REQ-STAT-001 extension). A celebratory
@@ -21,7 +22,7 @@ function monthName(language: string, index: number, style: "short" | "long"): st
 function RecapSkeleton() {
   const { t } = useTranslation();
   return (
-    <section aria-label={t("nav.recap")} role="status" className="px-6 py-5">
+    <section aria-label={t("nav.recap")} role="status" className="px-gutter py-5">
       <Skeleton className="h-6 w-48" />
       <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         {Array.from({ length: 5 }, (_, index) => (
@@ -178,7 +179,7 @@ function MostActive({ items }: { items: RecapMedia[] }) {
 }
 
 export function RecapPage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [year, setYear] = useState(() => new Date().getFullYear());
   const { data, isLoading, isError, refetch } = useRecapYearQuery(year);
   const yearReady = data?.year === year;
@@ -212,21 +213,11 @@ export function RecapPage() {
       data.totals.progress ===
     0;
 
-  if (isQuiet) {
-    return (
-      <EmptyState
-        icon={Trophy}
-        title={t("recap.emptyTitle")}
-        hint={t("recap.emptyHint", { year: String(year) })}
-      />
-    );
-  }
-
   const bestMonth =
-    data.best_month === null ? "—" : monthName(i18n.language, data.best_month - 1, "long");
+    data.best_month === null ? "—" : monthName(dateLocale(), data.best_month - 1, "long");
 
   return (
-    <section aria-label={t("nav.recap")} className="px-6 py-5">
+    <section aria-label={t("nav.recap")} className="px-gutter py-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h2 className="text-lg font-semibold text-text-primary">
           {t("recap.title", { year: String(year) })}
@@ -247,31 +238,41 @@ export function RecapPage() {
         </label>
       </div>
 
-      <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <StatCard label={t("recap.added")} value={String(data.totals.added)} />
-        <StatCard label={t("recap.started")} value={String(data.totals.started)} />
-        <StatCard label={t("recap.completed")} value={String(data.totals.completed)} />
-        <StatCard label={t("recap.reviewed")} value={String(data.totals.reviewed)} />
-        <StatCard label={t("recap.progress")} value={String(data.totals.progress)} />
-      </div>
-
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <StatCard icon={Sparkles} label={t("recap.bestMonth")} value={bestMonth} />
-        <StatCard
-          icon={Flame}
-          label={t("recap.longestStreak")}
-          value={String(data.longest_streak)}
-          suffix={t("recap.days")}
+      {isQuiet ? (
+        <EmptyState
+          icon={Trophy}
+          title={t("recap.emptyTitle")}
+          hint={t("recap.emptyHint", { year: String(year) })}
         />
-      </div>
+      ) : (
+        <>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            <StatCard label={t("recap.added")} value={String(data.totals.added)} />
+            <StatCard label={t("recap.started")} value={String(data.totals.started)} />
+            <StatCard label={t("recap.completed")} value={String(data.totals.completed)} />
+            <StatCard label={t("recap.reviewed")} value={String(data.totals.reviewed)} />
+            <StatCard label={t("recap.progress")} value={String(data.totals.progress)} />
+          </div>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <MonthChart recap={data} />
-        <aside className="flex flex-col gap-4">
-          <TopGenres genres={data.top_genres} />
-          <MostActive items={data.top_media} />
-        </aside>
-      </div>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <StatCard icon={Sparkles} label={t("recap.bestMonth")} value={bestMonth} />
+            <StatCard
+              icon={Flame}
+              label={t("recap.longestStreak")}
+              value={String(data.longest_streak)}
+              suffix={t("recap.days")}
+            />
+          </div>
+
+          <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+            <MonthChart recap={data} />
+            <aside className="flex flex-col gap-4">
+              <TopGenres genres={data.top_genres} />
+              <MostActive items={data.top_media} />
+            </aside>
+          </div>
+        </>
+      )}
     </section>
   );
 }

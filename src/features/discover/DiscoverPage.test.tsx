@@ -76,12 +76,12 @@ const VIEW: ExternalSearchView = {
   failures: [{ provider: "tmdb", message: "tmdb is unavailable" }],
 };
 
-function renderPage() {
+function renderPage(at = "/discover") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <MemoryRouter initialEntries={["/discover"]}>
+        <MemoryRouter initialEntries={[at]}>
           <Routes>
             <Route path="/discover" element={<DiscoverPage />} />
             <Route
@@ -116,6 +116,18 @@ describe("DiscoverPage", () => {
     renderPage();
     expect(screen.getByText("Search your providers")).toBeInTheDocument();
     expect(invoke).not.toHaveBeenCalledWith("search_external", expect.anything());
+  });
+
+  it("finds the search again from the address", async () => {
+    mockCommands({ search_external: VIEW });
+    renderPage("/discover?q=attack&type=anime");
+
+    expect(await screen.findByRole("heading", { name: /AniList/ })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Search providers" })).toHaveValue("attack");
+    expect(invoke).toHaveBeenCalledWith("search_external", {
+      query: "attack",
+      contentType: "anime",
+    });
   });
 
   it("submits a query to search_external and groups hits by provider", async () => {

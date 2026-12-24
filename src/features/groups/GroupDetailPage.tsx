@@ -54,7 +54,7 @@ import { SpoileredNote } from "@/features/groups/SpoileredNote";
 
 function GroupSkeleton() {
   return (
-    <div role="status" aria-label="Loading group" className="px-6 py-5">
+    <div role="status" aria-busy="true" className="px-gutter py-5">
       <Skeleton className="h-5 w-48" />
       <Skeleton className="mt-3 h-3 w-32" />
       <Skeleton className="mt-6 h-40 w-full" />
@@ -172,12 +172,12 @@ export function GroupDetailPage() {
   };
 
   return (
-    <section aria-label={group.name} className="px-6 py-5">
+    <section aria-label={group.name} className="px-gutter py-5">
       <Link
         to="/groups"
         className="inline-flex items-center gap-1 text-sm text-text-secondary hover:text-text-primary"
       >
-        <ChevronLeft size={16} aria-hidden />
+        <ChevronLeft size={16} aria-hidden className="rtl:rotate-180" />
         {t("groupsPage.backToGroups")}
       </Link>
 
@@ -437,7 +437,7 @@ export function GroupDetailPage() {
       />
 
       <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <DialogContent>
+        <DialogContent closeLabel={t("a11y.close")}>
           <DialogTitle>{t("groupsPage.deleteTitle")}</DialogTitle>
           <p className="mt-2 text-sm text-text-secondary">{t("groupsPage.deleteBody")}</p>
           <div className="mt-6 flex justify-end gap-2">

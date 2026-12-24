@@ -51,9 +51,9 @@ const ALL_CONSUMED: ContentNode[] = [
   episode("e2", 2, "watched", "2"),
 ];
 
-function mockInvoke(nodes: ContentNode[] = EPISODES) {
+function mockInvoke(nodes: ContentNode[] = EPISODES, title = ANIME) {
   vi.mocked(invoke).mockImplementation((cmd: string) => {
-    if (cmd === "media_search") return Promise.resolve([ANIME]);
+    if (cmd === "media_search") return Promise.resolve([title]);
     if (cmd === "media_nodes") return Promise.resolve(nodes);
     if (cmd === "node_progress_next")
       return Promise.resolve({
@@ -144,7 +144,14 @@ describe("QuickCapture", () => {
   });
 
   it("shows the all-caught-up state when every unit is consumed", async () => {
-    mockInvoke(ALL_CONSUMED);
+    const progress = {
+      percent: 100,
+      completed: 2,
+      total: 2,
+      next_label: null,
+      next_node_id: null,
+    };
+    mockInvoke(ALL_CONSUMED, { ...ANIME, progress });
     const user = userEvent.setup();
     openCapture();
     const input = await screen.findByRole("combobox");

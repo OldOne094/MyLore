@@ -715,6 +715,8 @@ pub async fn list(pool: &SqlitePool, filter: &MediaFilter) -> Result<Vec<MediaSu
         MediaSort::ReleaseYear => qb.push("m.release_year"),
     };
     qb.push(if filter.ascending { " ASC" } else { " DESC" });
+    // Ties would otherwise move between pages.
+    qb.push(", m.id");
 
     if let Some(limit) = filter.limit {
         qb.push(" LIMIT ").push_bind(limit);
@@ -952,7 +954,9 @@ async fn search_unicode61(
 ) -> Result<Vec<SqliteRow>, AppError> {
     let terms: Vec<String> = normalized
         .split_whitespace()
-        .map(|t| format!("\"{}\"*", t.replace('"', "")))
+        .map(|t| t.replace('"', ""))
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("\"{t}\"*"))
         .collect();
     if terms.is_empty() {
         return Ok(Vec::new());
@@ -996,8 +1000,10 @@ async fn search_trigram(
     // substring.
     let tokens: Vec<String> = normalized
         .split_whitespace()
-        .filter(|t| t.len() >= 3)
-        .map(|t| format!("\"{}\"", t.replace('"', "")))
+        .map(|t| t.replace('"', ""))
+        // Characters, not bytes: one Arabic letter is already two bytes.
+        .filter(|t| t.chars().count() >= 3)
+        .map(|t| format!("\"{t}\""))
         .collect();
     if tokens.is_empty() {
         return Ok(Vec::new());
@@ -1114,12 +1120,15 @@ pub(crate) fn row_to_summary(row: SqliteRow) -> MediaSummary {
     }
 }
 
+/// Sets are written with a conflict-only ignore: providers repeat a genre, a
+/// person or a title, and that must not fail the whole write. A link to a row
+/// that does not exist still fails (a FK error, not a conflict).
 async fn insert_links<'e>(
     tx: &mut sqlx::Transaction<'e, sqlx::Sqlite>,
     media: &MediaRecord,
 ) -> Result<(), AppError> {
     for alt in &media.alt_titles {
-        sqlx::query("INSERT INTO media_alt_title (media_id, lang, title) VALUES (?, ?, ?)")
+        sqlx::query("INSERT INTO media_alt_title (media_id, lang, title) VALUES (?, ?, ?) ON CONFLICT DO NOTHING")
             .bind(&media.id)
             .bind(&alt.lang)
             .bind(&alt.title)
@@ -1127,25 +1136,31 @@ async fn insert_links<'e>(
             .await?;
     }
     for person_id in &media.people {
-        sqlx::query("INSERT INTO media_person (media_id, person_id) VALUES (?, ?)")
-            .bind(&media.id)
-            .bind(person_id)
-            .execute(&mut **tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO media_person (media_id, person_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+        )
+        .bind(&media.id)
+        .bind(person_id)
+        .execute(&mut **tx)
+        .await?;
     }
     for genre_id in &media.genres {
-        sqlx::query("INSERT INTO media_genre (media_id, genre_id) VALUES (?, ?)")
-            .bind(&media.id)
-            .bind(genre_id)
-            .execute(&mut **tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO media_genre (media_id, genre_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+        )
+        .bind(&media.id)
+        .bind(genre_id)
+        .execute(&mut **tx)
+        .await?;
     }
     for tag_id in &media.tags {
-        sqlx::query("INSERT INTO media_tag (media_id, tag_id) VALUES (?, ?)")
-            .bind(&media.id)
-            .bind(tag_id)
-            .execute(&mut **tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO media_tag (media_id, tag_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+        )
+        .bind(&media.id)
+        .bind(tag_id)
+        .execute(&mut **tx)
+        .await?;
     }
     for ext in &media.external_ids {
         sqlx::query(

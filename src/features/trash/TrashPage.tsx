@@ -11,6 +11,7 @@ import {
   Skeleton,
 } from "@/components/ui";
 import { useToast } from "@/components/ui";
+import { formatDate } from "@/lib/format";
 import { usePurgeTrashItem, useRestoreTrashItem, useTrashListQuery } from "./api";
 
 /* MISSION-044 — Trash page. Soft-deleted titles live here until restored or
@@ -19,7 +20,7 @@ import { usePurgeTrashItem, useRestoreTrashItem, useTrashListQuery } from "./api
 
 function TrashSkeleton() {
   return (
-    <div role="status" aria-label="Loading trash" className="px-6 pt-6">
+    <div role="status" aria-busy="true" className="px-gutter pt-6">
       {Array.from({ length: 4 }, (_, index) => (
         <div key={index} className="mb-2 flex items-center gap-3 rounded-md px-3 py-2">
           <Skeleton className="size-8" />
@@ -80,10 +81,10 @@ export function TrashPage() {
 
   return (
     <section aria-label={t("nav.trash")} className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 border-b border-border-subtle px-6 py-3 text-sm text-text-secondary">
+      <div className="shrink-0 px-gutter py-3 text-sm text-text-secondary">
         {t("trash.count", { count: items.length })}
       </div>
-      <div className="flex-1 space-y-2 overflow-y-auto px-6 py-5">
+      <div className="flex-1 space-y-2 overflow-y-auto px-gutter py-5">
         {items.map((item) => (
           <div
             key={item.id}
@@ -92,7 +93,7 @@ export function TrashPage() {
             <Trash2 size={16} aria-hidden="true" className="shrink-0 text-text-tertiary" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium text-text-primary">{item.title}</p>
-              <p className="text-xs text-text-tertiary">{item.deleted_at}</p>
+              <p className="text-xs text-text-tertiary">{formatDate(item.deleted_at)}</p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <Button
@@ -119,7 +120,7 @@ export function TrashPage() {
       </div>
 
       <Dialog open={pendingPurge !== null} onOpenChange={(open) => !open && setPendingPurge(null)}>
-        <DialogContent>
+        <DialogContent closeLabel={t("a11y.close")}>
           <DialogTitle>{t("trash.purgeDialogTitle")}</DialogTitle>
           <DialogDescription>{t("trash.purgeDialogHint")}</DialogDescription>
           <div className="mt-6 flex justify-end gap-2">

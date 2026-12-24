@@ -100,6 +100,55 @@ fn accept_within(listener: &TcpListener, timeout: Duration) -> std::io::Result<O
     }
 }
 
+/// Serve loopback requests until the real callback arrives. Browsers also ask
+/// for a favicon or open an empty connection ahead of time, and any page can
+/// call this port: those get a 404 and the wait goes on.
+fn wait_for_code(
+    listener: &TcpListener,
+    expected_state: &str,
+    timeout: Duration,
+) -> Result<Option<String>, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let Some(mut stream) =
+            accept_within(listener, left).map_err(|e| format!("loopback accept failed: {e}"))?
+        else {
+            return Ok(None);
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+        let head = read_request_head(&mut stream, MAX_REQUEST_HEAD).unwrap_or_default();
+        let head = String::from_utf8_lossy(&head);
+        let line = head.lines().next().unwrap_or_default();
+        let refused = line.contains("error=access_denied");
+        let code = extract_code_state(line)
+            .filter(|(_, state)| state == expected_state)
+            .map(|(code, _)| code);
+        let (status, text) = match (&code, refused) {
+            (Some(_), _) => (
+                "200 OK",
+                "MyLore connected to AniList. You can close this tab.",
+            ),
+            (None, true) => ("200 OK", "Sign-in was cancelled. You can close this tab."),
+            (None, false) => ("404 Not Found", "Nothing here."),
+        };
+        let body = format!(
+            "<html><body style=\"font-family:sans-serif;padding:2rem\">{text}</body></html>"
+        );
+        let _ = write!(
+            stream,
+            "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len(),
+        );
+        if refused {
+            return Err("sign-in was cancelled in the browser".into());
+        }
+        if code.is_some() {
+            return Ok(code);
+        }
+    }
+}
+
 fn head_complete(buffer: &[u8]) -> bool {
     buffer.windows(4).any(|window| window == b"\r\n\r\n")
 }
@@ -211,34 +260,11 @@ pub fn start(app: AppHandle, settings: Arc<ProviderSettingsService>) -> Result<(
             let _ = app_for_task.emit(OAUTH_EVENT, payload);
         };
 
-        // One shot: accept until a plausible callback arrives, or give up
-        // after CALLBACK_TIMEOUT (dropping the listener frees port 24110).
-        let mut stream = match accept_within(&listener, CALLBACK_TIMEOUT) {
-            Ok(Some(stream)) => stream,
+        let code = match wait_for_code(&listener, &expected_state, CALLBACK_TIMEOUT) {
+            Ok(Some(code)) => code,
             Ok(None) => return finish(Err("timed out waiting for the browser sign-in".into())),
-            Err(e) => return finish(Err(format!("loopback accept failed: {e}"))),
+            Err(e) => return finish(Err(e)),
         };
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-        let raw_bytes = read_request_head(&mut stream, MAX_REQUEST_HEAD).unwrap_or_default();
-        let raw = String::from_utf8_lossy(&raw_bytes);
-        let request_line = raw.lines().next().unwrap_or_default().to_string();
-        let Some((code, state)) = extract_code_state(&request_line) else {
-            return finish(Err("callback carried no code/state".into()));
-        };
-        if state != expected_state {
-            return finish(Err("OAuth state mismatch".into()));
-        }
-
-        // Reply to the browser immediately; the user can close the tab.
-        let body = "<html><body style=\"font-family:sans-serif;padding:2rem\">\
-MyLore connected to AniList. You can close this tab.</body></html>";
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        );
-        let _ = stream.write_all(response.as_bytes());
-        drop(stream);
 
         let token = match futures_block_on(exchange_code(&code)) {
             Ok(Ok(token)) => token,
@@ -352,6 +378,26 @@ mod tests {
             String::from_utf8_lossy(&head).contains("code=c1"),
             "a partial head must not be discarded"
         );
+    }
+
+    #[test]
+    fn stray_requests_do_not_end_the_sign_in() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind ephemeral");
+        let addr = listener.local_addr().expect("addr");
+        let client = std::thread::spawn(move || {
+            for path in [
+                "/favicon.ico",
+                "/?code=evil&state=wrong",
+                "/?code=good&state=mine",
+            ] {
+                let mut stream = TcpStream::connect(addr).unwrap();
+                write!(stream, "GET {path} HTTP/1.1\r\n\r\n").unwrap();
+                let _ = stream.read_to_end(&mut Vec::new());
+            }
+        });
+        let code = wait_for_code(&listener, "mine", Duration::from_secs(5)).unwrap();
+        assert_eq!(code.as_deref(), Some("good"));
+        client.join().unwrap();
     }
 
     #[test]

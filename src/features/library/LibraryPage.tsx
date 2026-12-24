@@ -7,6 +7,7 @@ import { useMediaFacetsQuery, useMediaListQuery } from "./api";
 import { AddMediaDialog } from "./AddMediaDialog";
 import { ImportFileDialog } from "@/features/import/ImportFileDialog";
 import { LibraryViewSwitcher, type LibraryView } from "./LibraryViewSwitcher";
+import { LibraryFlow } from "./LibraryFlow";
 import { VirtualizedLibrary } from "./VirtualizedLibrary";
 import { LibraryFilterBar } from "./LibraryFilterBar";
 import { BulkActionBar } from "./BulkActionBar";
@@ -18,7 +19,9 @@ import {
   type LibraryFilters,
   type LibrarySort,
 } from "./filters";
+import { useLook } from "@/preferences/usePreferences";
 import type { LibraryGroupBy } from "./grouping";
+import { useStoredState } from "@/lib/useStoredState";
 
 /* MISSION-040/041 — Library landing view: the add flow when empty, a toolbar
    with the Grid / List / Compact density switcher when populated, filter
@@ -58,10 +61,11 @@ function ImportFileTrigger() {
 }
 
 function LibrarySkeleton({ view }: { view: LibraryView }) {
-  if (view !== "grid") {
+  const { t } = useTranslation();
+  if (view === "list" || view === "compact") {
     const dense = view === "compact";
     return (
-      <div role="status" aria-label="Loading library" className="px-6 pt-6">
+      <div role="status" aria-label={t("nav.library")} className="px-gutter pt-6">
         {Array.from({ length: 8 }, (_, index) => (
           <div
             key={index}
@@ -79,8 +83,8 @@ function LibrarySkeleton({ view }: { view: LibraryView }) {
   return (
     <div
       role="status"
-      aria-label="Loading library"
-      className="grid grid-cols-2 gap-4 p-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6"
+      aria-label={t("nav.library")}
+      className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-5 px-gutter py-6"
     >
       {Array.from({ length: 12 }, (_, index) => (
         <div key={index} className="flex flex-col gap-2">
@@ -113,10 +117,12 @@ function EmptyLibrary() {
 export function LibraryPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [view, setView] = useState<LibraryView>("grid");
-  const [filters, setFilters] = useState<LibraryFilters>(DEFAULT_FILTERS);
-  const [sort, setSort] = useState<LibrarySort>(DEFAULT_SORT);
-  const [groupBy, setGroupBy] = useState<LibraryGroupBy>("none");
+  const look = useLook();
+  // Opening a title and coming back must land on the same shelf.
+  const [view, setView] = useStoredState<LibraryView>("mylore.library.view", "shelf", localStorage);
+  const [filters, setFilters] = useStoredState("mylore.library.filters", DEFAULT_FILTERS);
+  const [sort, setSort] = useStoredState<LibrarySort>("mylore.library.sort", DEFAULT_SORT);
+  const [groupBy, setGroupBy] = useStoredState<LibraryGroupBy>("mylore.library.groupBy", "none");
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 
@@ -182,12 +188,23 @@ export function LibraryPage() {
 
   return (
     <section aria-label={t("nav.library")} className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border-subtle px-6 py-3">
-        <span className="text-sm tabular-nums text-text-secondary">
-          {selectMode
-            ? t("library.selectionCount", { count: selected.size })
-            : t("shell.status.counts", { count: items.length })}
-        </span>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-gutter py-2">
+        <div className="flex flex-wrap items-center gap-4">
+          <span className="text-sm tabular-nums text-text-secondary">
+            {selectMode
+              ? t("library.selectionCount", { count: selected.size })
+              : t("shell.status.counts", { count: items.length })}
+          </span>
+          <LibraryFilterBar
+            filters={filters}
+            sort={sort}
+            groupBy={groupBy}
+            facets={facets}
+            onFiltersChange={changeFilters}
+            onSortChange={setSort}
+            onGroupByChange={setGroupBy}
+          />
+        </div>
         <div className="flex shrink-0 items-center gap-2">
           {selectMode ? (
             <>
@@ -222,15 +239,6 @@ export function LibraryPage() {
           )}
         </div>
       </div>
-      <LibraryFilterBar
-        filters={filters}
-        sort={sort}
-        groupBy={groupBy}
-        facets={facets}
-        onFiltersChange={changeFilters}
-        onSortChange={setSort}
-        onGroupByChange={setGroupBy}
-      />
       {items.length === 0 ? (
         <EmptyState
           icon={SlidersHorizontal}
@@ -244,14 +252,27 @@ export function LibraryPage() {
         />
       ) : (
         <>
-          <VirtualizedLibrary
-            view={view}
-            items={items}
-            groupBy={groupBy}
-            selectable={selectMode}
-            selected={selected}
-            onToggle={toggleItem}
-          />
+          {view === "shelf" ? (
+            <LibraryFlow
+              items={items}
+              scrollKey={JSON.stringify([filters, sort, groupBy])}
+              groupBy={groupBy}
+              coverScale={look.covers / 100}
+              selectable={selectMode}
+              selected={selected}
+              onToggle={toggleItem}
+            />
+          ) : (
+            <VirtualizedLibrary
+              view={view}
+              items={items}
+              scrollKey={JSON.stringify([view, filters, sort, groupBy])}
+              groupBy={groupBy}
+              selectable={selectMode}
+              selected={selected}
+              onToggle={toggleItem}
+            />
+          )}
           {selectMode && selected.size > 0 ? (
             <BulkActionBar
               ids={[...selected]}

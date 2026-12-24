@@ -11,7 +11,7 @@
 | Layer | Tool | Where | Count (approx., 2026-09) |
 |-------|------|-------|--------------------------|
 | Rust unit | `cargo test --lib` | inline `#[cfg(test)] mod tests` | ~690 |
-| Rust integration | `cargo test --test …` | `src-tauri/tests/` | 15 |
+| Rust integration | `cargo test --test it` | `src-tauri/tests/it/` | 15 |
 | Frontend unit/component | Vitest + Testing Library | `src/**/*.test.{ts,tsx}` | ~367 across 54 files |
 | End-to-end | Playwright | `e2e/` | 6 flows |
 | Benchmarks | `cargo bench` | `src-tauri/benches/` | `database.rs` |
@@ -40,8 +40,6 @@ reach Playwright.
 | `import_export.rs` | `ImportFileService::detect`/`commit` + `ExportService` over real migrated pools; fixture detection for every source kind; JSON round-trip. |
 | `backup_restore.rs` | Full production backup → mutate → restore path, retention across sessions, tampered-archive rejection. |
 | `live_network.rs` | **`#[ignore]`d** real-HTTP probes for provider adapters — run manually (`cargo test -- --ignored`), never in CI. |
-| `network_diag.rs` | **`#[ignore]`d** ad-hoc connectivity diagnostics. |
-| `integration_tests.rs` | Small transactional/atomicity helpers (module, no `#[test]`s of its own). |
 
 Fixtures live under `src-tauri/tests/fixtures/` (`import/`, `<provider>/`). They double as sample
 files for the Import dialog.

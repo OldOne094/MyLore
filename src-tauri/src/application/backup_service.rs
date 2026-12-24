@@ -566,7 +566,7 @@ impl BackupService {
                 restart_required: true,
             }),
             Err(error) => {
-                rollback(&self.data_dir, &quarantine);
+                rollback(&self.data_dir, &quarantine).await;
                 Err(error)
             }
         }
@@ -598,12 +598,15 @@ impl BackupService {
             let name = format!("{}{sidecar}", db_name.to_string_lossy());
             let source = db_path.with_file_name(&name);
             if source.is_file() {
-                std::fs::rename(&source, quarantine.join(&name))?;
+                rename_with_retry(&source, &quarantine.join(&name)).await?;
             }
         }
-        std::fs::rename(&db_path, quarantine.join("mylore.db"))?;
+        // Absent when the user restores from the recovery screen after losing it.
+        if db_path.exists() {
+            rename_with_retry(&db_path, &quarantine.join("mylore.db")).await?;
+        }
         if images_dir.exists() {
-            std::fs::rename(&images_dir, quarantine.join("images"))?;
+            rename_with_retry(&images_dir, &quarantine.join("images")).await?;
         }
 
         // Swap in: copy the staged snapshot over the live path, then place
@@ -688,6 +691,13 @@ impl BackupService {
 
         // Extract the snapshot and health-check it for real.
         let temp = std::env::temp_dir().join(format!("mylore-validate-{}.db", Uuid::new_v4()));
+        let _guard = PartialGuard {
+            paths: vec![
+                temp.clone(),
+                temp.with_extension("db-wal"),
+                temp.with_extension("db-shm"),
+            ],
+        };
         {
             let mut db_entry = archive
                 .by_name(DB_ENTRY)
@@ -742,7 +752,6 @@ impl BackupService {
             );
             meta.encrypted = actual;
         }
-        let _ = std::fs::remove_file(&temp);
         check?;
 
         Ok(meta)
@@ -848,22 +857,27 @@ fn staged_asset_path(staged_db: &Path, entry: &AssetManifestEntry) -> Result<Pat
     safe_asset_path(root, &entry.file)
 }
 
-/// Best-effort undo of a failed swap: remove anything swapped in, then move
-/// every quarantined item back to its original place.
-fn rollback(data_dir: &Path, quarantine: &Path) {
+/// Best-effort undo of a failed swap: move every quarantined item back over
+/// whatever was swapped in. A live file with no quarantined copy is the
+/// user's own (the quarantine step itself failed), so it is never removed.
+async fn rollback(data_dir: &Path, quarantine: &Path) {
     tracing::warn!("restore failed, rolling back from quarantine");
-    remove_any(data_dir.join("mylore.db"));
-    for sidecar in ["-wal", "-shm"] {
-        remove_any(data_dir.join(format!("mylore.db{sidecar}")));
+    if quarantine.join("mylore.db").exists() {
+        // These belong to the swapped-in database, not to the one coming back.
+        for sidecar in ["-wal", "-shm"] {
+            remove_any(data_dir.join(format!("mylore.db{sidecar}")));
+        }
     }
-    let _ = std::fs::remove_dir_all(data_dir.join("images"));
     if let Ok(entries) = std::fs::read_dir(quarantine) {
         for entry in entries.flatten() {
             let dest = data_dir.join(entry.file_name());
             remove_any(&dest);
-            let _ = std::fs::rename(entry.path(), dest);
+            if let Err(error) = rename_with_retry(&entry.path(), &dest).await {
+                tracing::error!(%error, from = %entry.path().display(), "rollback could not move a file back; it stays in quarantine");
+            }
         }
     }
+    // Only succeeds when everything moved back.
     let _ = std::fs::remove_dir(quarantine);
 }
 
@@ -925,8 +939,9 @@ fn newest_backup_age_hours(dir: &Path) -> Result<Option<f64>, AppError> {
     }
     let mut newest: Option<std::time::SystemTime> = None;
     for entry in std::fs::read_dir(dir)?.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !name.ends_with(".mylore") {
+        // Only our own archives count: a foreign or renamed `.mylore` dropped in
+        // the folder must not postpone the next automatic backup.
+        if archive_stamp(&entry.file_name().to_string_lossy()).is_none() {
             continue;
         }
         let modified = entry.metadata()?.modified()?;
@@ -1500,6 +1515,28 @@ mod tests {
         h.cleanup().await;
     }
 
+    /// The quarantine step can fail half way (a file still in use). Rolling
+    /// back then must leave the live library alone: it was never moved.
+    #[tokio::test]
+    async fn rollback_never_removes_live_files_it_did_not_quarantine() {
+        let dir = std::env::temp_dir().join(format!("mylore-rollback-{}", Uuid::new_v4()));
+        let quarantine = dir.join("quarantine-x");
+        std::fs::create_dir_all(&quarantine).unwrap();
+        std::fs::create_dir_all(dir.join("images")).unwrap();
+        std::fs::write(dir.join("mylore.db"), "live").unwrap();
+        std::fs::write(dir.join("images/a.jpg"), "cover").unwrap();
+        std::fs::write(quarantine.join("mylore.db-wal"), "wal").unwrap();
+
+        rollback(&dir, &quarantine).await;
+
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+        assert_eq!(read("mylore.db"), "live");
+        assert_eq!(read("images/a.jpg"), "cover");
+        assert_eq!(read("mylore.db-wal"), "wal");
+        assert!(!quarantine.exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[tokio::test]
     async fn auto_backup_runs_only_when_due() {
         let h = harness("auto_backup.db").await;
@@ -1709,7 +1746,7 @@ mod tests {
 
         // swap_in leaves the dangerous half-swapped state in place; restore()
         // owns the rollback. Drive it and verify the undo.
-        rollback(&h.data_dir, &quarantine);
+        rollback(&h.data_dir, &quarantine).await;
 
         assert!(!quarantine.exists(), "quarantine moved back");
         assert!(cache.join("a-1.jpg").is_file(), "original images restored");

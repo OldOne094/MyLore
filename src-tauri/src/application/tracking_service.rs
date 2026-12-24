@@ -53,7 +53,7 @@ fn local_date(now: chrono::DateTime<chrono::FixedOffset>) -> Result<DateOnly, Ap
 }
 
 /// The user's local calendar date.
-fn today_local() -> Result<DateOnly, AppError> {
+pub(crate) fn today_local() -> Result<DateOnly, AppError> {
     local_date(Local::now().fixed_offset())
 }
 
@@ -172,8 +172,12 @@ impl TrackingService {
 
         let ticks =
             ticks_to_domain(&tracking::node_ticks_for_media(&self.pool, media_id.as_str()).await?)?;
-        let Some(suggestion) = suggest_auto_status(&aggregate(content_type, &ticks)) else {
-            return Ok(None); // no node data → nothing to reason about
+        let suggestion = match suggest_auto_status(&aggregate(content_type, &ticks)) {
+            Some(suggestion) => Some(suggestion),
+            None => self.suggest_from_position(&current).await?,
+        };
+        let Some(suggestion) = suggestion else {
+            return Ok(None); // no progress data → nothing to reason about
         };
         if current.core_status == suggestion {
             return Ok(None);
@@ -199,6 +203,32 @@ impl TrackingService {
         )
         .await;
         Ok(Some(view_from_domain(&next)))
+    }
+
+    /// The auto-status rule for titles without chapter rows, from the plain
+    /// "chapter N" counter. Reaching the known count completes a title only
+    /// when the work itself is finished; a count alone may just be stale.
+    async fn suggest_from_position(
+        &self,
+        current: &Tracking,
+    ) -> Result<Option<CoreStatus>, AppError> {
+        if current.current_position.is_none() {
+            return Ok(None);
+        }
+        let ids = [current.media_id.as_str().to_string()];
+        let Some(row) = tracking::position_rows(&self.pool, &ids).await?.pop() else {
+            return Ok(None);
+        };
+        let at_end = row.total.is_some_and(|total| row.position >= total);
+        Ok(if at_end && row.finished {
+            Some(CoreStatus::Completed)
+        } else if current.core_status == CoreStatus::Completed && (at_end || row.total.is_none()) {
+            None // the user said it is done and nothing contradicts that
+        } else if row.position > 0 {
+            Some(CoreStatus::InProgress)
+        } else {
+            Some(CoreStatus::Planned)
+        })
     }
 
     /// Attach the media's derived progress to a view (percent + next unit).

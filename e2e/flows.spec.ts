@@ -21,8 +21,11 @@ const ROW = {
 
 const BASE_FIXTURES: StubFixtures = {
   app_health: { database_ok: true },
-  dashboard_summary: { continue_watching: [], recently_completed: [], recently_added: [] },
+  dashboard_summary: { continue_watching: [ROW], recently_completed: [], recently_added: [] },
   media_list: [ROW],
+  media_get: null,
+  reading_log_folder: null,
+  reading_log_sync: { added: [], updated: [], questions: [], failed: [] },
   media_search: [ROW],
   media_facets: { formats: [], genres: [], tags: [], years: [] },
   media_create: "m-new",
@@ -99,12 +102,13 @@ const BASE_FIXTURES: StubFixtures = {
 async function gotoDashboard(page: Page, stub: ReturnType<typeof makeStub>) {
   await stub.inject(page);
   await page.goto("/");
-  await page.getByRole("heading", { name: "Quick actions" }).waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Add title" }).waitFor({ timeout: 30_000 });
 }
 
-/** Click a nav-rail link and wait for the destination page's h1. */
+/** Pick a page from the main menu and wait for the destination page's h1. */
 async function navigateTo(page: Page, linkName: string, headingName: string) {
-  await page.getByRole("link", { name: linkName }).click();
+  await page.locator(".menu-trigger").click();
+  await page.getByRole("dialog").getByRole("link", { name: linkName, exact: true }).click();
   await page.getByRole("heading", { name: headingName, level: 1 }).waitFor({ timeout: 30_000 });
 }
 
@@ -133,7 +137,7 @@ test.describe("E2E flows (MISSION-097)", () => {
     await searchbox.press("Enter");
 
     await page.waitForURL(/q=steins/);
-    const link = page.getByRole("link", { name: "Steins;Gate" });
+    const link = page.getByRole("main").getByRole("link", { name: "Steins;Gate" });
     await link.waitFor();
     await expect(link).toHaveAttribute("href", "#/library/m-1");
     await expect.poll(() => stub.calls(page, "media_search")).not.toHaveLength(0);
@@ -201,6 +205,7 @@ test.describe("E2E flows (MISSION-097)", () => {
   test("keeps theme and language across a relaunch", async ({ page }) => {
     const stub = makeStub(BASE_FIXTURES);
     await gotoDashboard(page, stub);
+    await navigateTo(page, "Settings", "Settings");
 
     await page.getByRole("group", { name: "Theme" }).getByRole("button", { name: "Dark" }).click();
     await page.getByRole("group", { name: "Language" }).getByRole("button", { name: "ع" }).click();

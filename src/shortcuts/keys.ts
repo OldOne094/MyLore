@@ -31,6 +31,7 @@ const KEY_LABELS: Record<string, string> = {
   arrowdown: "↓",
   arrowleft: "←",
   arrowright: "→",
+  arrows: "← ↑ ↓ →",
 };
 
 function normalizeKey(key: string): string {

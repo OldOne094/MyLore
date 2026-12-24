@@ -1,7 +1,7 @@
 import { ArrowUpRight, Compass, Search, SearchX } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { Badge, Button, EmptyState, Skeleton } from "@/components/ui";
 import { useToast } from "@/components/ui";
 import { MediaRow } from "@/features/library/MediaRow";
@@ -23,7 +23,7 @@ const IDENTITY_VARIANT: Record<string, "accent" | "neutral" | "planned"> = {
 
 function DiscoverSkeleton() {
   return (
-    <div role="status" aria-label="Searching providers" className="space-y-6">
+    <div role="status" aria-busy="true" className="space-y-6">
       {Array.from({ length: 3 }, (_, group) => (
         <div key={group}>
           <Skeleton className="mb-2 h-4 w-40" />
@@ -145,25 +145,27 @@ function ExternalHitRow({ hit }: { hit: import("@/api").ExternalHit }) {
 
 export function DiscoverPage() {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState("");
-  const [query, setQuery] = useState("");
-  const [contentType, setContentType] = useState<string | null>(null);
+  // In the address, so coming back from a title finds the same results.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const trimmed = (searchParams.get("q") ?? "").trim();
+  const contentType = searchParams.get("type");
+  const show = (q: string, type: string | null) =>
+    setSearchParams({ ...(q ? { q } : {}), ...(type ? { type } : {}) });
 
-  const trimmed = query.trim();
   const { data, isLoading, isError, refetch } = useDiscoverSearchQuery(trimmed, contentType);
   // Data-driven "no provider serves this type" notice (MISSION-145): derived
   // from the enabled providers' declared content types, never a hardcoded set.
   const providers = useProvidersQuery();
   const unsupported = unsupportedContentTypes(providers.data ?? []);
 
-  function submit(event: FormEvent) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setQuery(draft);
+    show(String(new FormData(event.currentTarget).get("q")).trim(), contentType);
   }
 
   return (
     <section aria-label={t("nav.discover")} className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 border-b border-border-subtle px-6 py-4">
+      <div className="shrink-0 px-gutter py-4">
         <form
           role="search"
           onSubmit={submit}
@@ -177,8 +179,9 @@ export function DiscoverPage() {
             <input
               id="discover-query"
               type="search"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              name="q"
+              key={trimmed}
+              defaultValue={trimmed}
               placeholder={t("discover.placeholder")}
               className="h-[var(--control-height)] w-full rounded-sm border bg-bg-base px-3 text-base text-text-primary placeholder:text-text-tertiary transition-colors duration-150 ease-out hover:border-accent focus-visible:outline-none"
             />
@@ -190,7 +193,7 @@ export function DiscoverPage() {
             <select
               id="discover-type"
               value={contentType ?? ""}
-              onChange={(event) => setContentType(event.target.value || null)}
+              onChange={(event) => show(trimmed, event.target.value || null)}
               className="h-[var(--control-height)] rounded-sm border bg-bg-base px-3 text-base text-text-primary transition-colors duration-150 ease-out hover:border-accent focus-visible:outline-none"
             >
               <option value="">{t("discover.allTypes")}</option>
@@ -209,7 +212,7 @@ export function DiscoverPage() {
         <p className="mt-2 text-xs text-text-tertiary">{t("discover.inputHint")}</p>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+      <div className="min-h-0 flex-1 overflow-y-auto px-gutter py-5">
         {trimmed === "" ? (
           <EmptyState
             icon={Compass}

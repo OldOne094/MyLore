@@ -36,6 +36,25 @@ export interface ProgressSummary {
   next_label: string | null;
   next_node_id: string | null;
 }
+export interface LogQuestion {
+  source_id: string;
+  title: string;
+  candidate: { media_id: string; title: string };
+}
+export interface LogSyncReport {
+  added: string[];
+  updated: string[];
+  questions: LogQuestion[];
+  failed: { file: string; reason: string }[];
+}
+export interface ReadingHistory {
+  total_seconds: number;
+  total_chars: number;
+  days: { date: string; seconds: number; chars: number }[];
+  sessions: { started_at: string; seconds: number; chars: number }[];
+  session_count: number;
+  synced_at: string | null;
+}
 export interface ReviewView {
   media_id: string;
   rating: number | null;
@@ -944,6 +963,14 @@ export function media_set_cover(args: {
   return invoke<AssetView | null>("media_set_cover", args);
 }
 
+/** Replace or clear a media's wide background picture; the same rules as `media_set_cover`. */
+export function media_set_banner(args: {
+  id: string;
+  url: string | null;
+}): Promise<AssetView | null> {
+  return invoke<AssetView | null>("media_set_banner", args);
+}
+
 /** Resolve many cover/banner assets in one call (deduped; unknown ids are skipped). The library grid calls this once per visible page so covers resolve as a batch. Resolves with the resolved asset views or rejects with an AppError string. */
 export function assets_resolve(args: { assetIds: string[] }): Promise<AssetView[]> {
   return invoke<AssetView[]>("assets_resolve", args);
@@ -987,6 +1014,42 @@ export function tracking_set_status(args: {
   coreStatus: string;
 }): Promise<TrackingView> {
   return invoke<TrackingView>("tracking_set_status", args);
+}
+
+/** Set the chapter/episode counter of a title that has no chapter rows and run the auto-status rule. Resolves with the refreshed progress summary or rejects with an AppError string. */
+export function tracking_set_position(args: {
+  mediaId: string;
+  position: number;
+}): Promise<ProgressSummary> {
+  return invoke<ProgressSummary>("tracking_set_position", args);
+}
+
+/** The folder watched for e-reader reading logs, or null when none is set. */
+export function reading_log_folder(): Promise<string | null> {
+  return invoke<string | null>("reading_log_folder");
+}
+
+/** Watch another folder for e-reader reading logs, or stop with null. Rejects with an AppError string when the folder does not exist. */
+export function reading_log_set_folder(args: { path: string | null }): Promise<void> {
+  return invoke<void>("reading_log_set_folder", args);
+}
+
+/** Apply every new or changed e-reader log in the watched folder. Resolves with what was added, updated, needs the user's choice or failed. */
+export function reading_log_sync(): Promise<LogSyncReport> {
+  return invoke<LogSyncReport>("reading_log_sync");
+}
+
+/** Link a log's book to a library title, or add it as a new title with null. */
+export function reading_log_resolve(args: {
+  sourceId: string;
+  mediaId: string | null;
+}): Promise<void> {
+  return invoke<void>("reading_log_resolve", args);
+}
+
+/** Reading time per day plus the latest sessions, for one title or (with null) the whole library. */
+export function reading_history(args: { mediaId: string | null }): Promise<ReadingHistory> {
+  return invoke<ReadingHistory>("reading_history", args);
 }
 
 /** Toggle Normal (autoTrack) vs Manual tracking mode for one media. Resolves with the updated row (turning Normal back on re-syncs the status to the current progress) or rejects with an AppError string. */

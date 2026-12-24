@@ -2,14 +2,12 @@
 //! (MISSION-063, hardened MISSION-098/112).
 //!
 //! `SecretStore` is the port; the production implementation is
-//! `FileSecretStore`, which persists a **plaintext JSON map** inside the app's
-//! data directory (`api_keys.json`). It is deliberately not cryptographic — the
-//! library DB is also plaintext by default, and when SQLCipher encryption is
-//! enabled (MISSION-112) the passphrase that unlocks it lives in this same
-//! store. An OS-keyring-backed implementation was tried and retired: the
-//! Windows Credential Manager round-trip proved unreliable (CredWrite succeeds
-//! but CredRead returns NOT_FOUND on some configurations). `InMemoryKeyring`
-//! backs tests.
+//! `FileSecretStore`, which persists a JSON map inside the app's data directory
+//! (`api_keys.json`). On Windows every value is sealed with DPAPI, so the file
+//! is useless to another Windows account or on another PC; elsewhere the values
+//! are plaintext in a file only the owner can read. The Windows Credential
+//! Manager was tried and retired: CredWrite succeeds but CredRead returns
+//! NOT_FOUND on some configurations. `InMemoryKeyring` backs tests.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -27,34 +25,158 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self, user: &str) -> Result<(), String>;
 }
 
+/// Marks a value sealed for the current Windows account; anything else in the
+/// file is a plaintext value written by an older version.
+const SEALED: &str = "dpapi:";
+
+#[cfg(windows)]
+mod seal {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+
+    fn call(input: &[u8], protect: bool) -> Result<Vec<u8>, String> {
+        let source = CRYPT_INTEGER_BLOB {
+            cbData: u32::try_from(input.len()).map_err(|e| e.to_string())?,
+            pbData: input.as_ptr().cast_mut(),
+        };
+        let mut out = CRYPT_INTEGER_BLOB {
+            cbData: 0,
+            pbData: std::ptr::null_mut(),
+        };
+        let none = std::ptr::null();
+        // SAFETY: both blobs outlive the call, and `out` is only read (then
+        // freed) after the API reported that it filled it.
+        unsafe {
+            let ok = if protect {
+                CryptProtectData(
+                    &source,
+                    std::ptr::null(),
+                    none,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    CRYPTPROTECT_UI_FORBIDDEN,
+                    &mut out,
+                )
+            } else {
+                CryptUnprotectData(
+                    &source,
+                    std::ptr::null_mut(),
+                    none,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    CRYPTPROTECT_UI_FORBIDDEN,
+                    &mut out,
+                )
+            };
+            if ok == 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            let bytes = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+            LocalFree(out.pbData.cast());
+            Ok(bytes)
+        }
+    }
+
+    pub fn protect(secret: &str) -> Result<String, String> {
+        let sealed = call(secret.as_bytes(), true)?;
+        Ok(format!("{}{}", super::SEALED, STANDARD.encode(sealed)))
+    }
+
+    pub fn reveal(sealed: &str) -> Result<String, String> {
+        let bytes = STANDARD.decode(sealed).map_err(|e| e.to_string())?;
+        String::from_utf8(call(&bytes, false)?).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(not(windows))]
+mod seal {
+    pub fn protect(secret: &str) -> Result<String, String> {
+        Ok(secret.to_string())
+    }
+
+    pub fn reveal(_sealed: &str) -> Result<String, String> {
+        Err("this key was saved on a Windows PC; enter it again".to_string())
+    }
+}
+
 /// Production store backed by a JSON file inside the app's data directory.
-/// Not cryptographic — consistent with the rest of the local-first plaintext
-/// database — but survives process restarts and avoids the Windows Credential
-/// Manager round-trip bug entirely (CredWrite succeeds but CredRead returns
-/// NOT_FOUND on some Windows configurations).
 pub struct FileSecretStore {
+    /// Values exactly as stored on disk (sealed on Windows).
     inner: Mutex<HashMap<String, String>>,
     path: PathBuf,
+    /// Set when the existing file could not be read: writing would replace
+    /// keys we never saw, so writes are refused instead.
+    unreadable: Option<String>,
 }
 
 impl FileSecretStore {
     pub fn load(path: PathBuf) -> Self {
-        let inner = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default();
-        Self {
-            inner: Mutex::new(inner),
-            path,
+        let mut unreadable = None;
+        let mut inner: HashMap<String, String> = match std::fs::read(&path) {
+            Ok(raw) => serde_json::from_slice(&raw).unwrap_or_else(|error| {
+                // Damaged file: keep it for a manual rescue and start empty.
+                let aside = path.with_extension("corrupt.json");
+                tracing::error!(%error, kept = %aside.display(), "saved keys file is damaged");
+                if let Err(error) = std::fs::rename(&path, &aside) {
+                    unreadable = Some(error.to_string());
+                }
+                HashMap::new()
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            Err(error) => {
+                tracing::error!(%error, "saved keys file cannot be read");
+                unreadable = Some(error.to_string());
+                HashMap::new()
+            }
+        };
+
+        // Seal what an older version left in plaintext.
+        let mut migrated = false;
+        if cfg!(windows) {
+            for value in inner.values_mut().filter(|v| !v.starts_with(SEALED)) {
+                match seal::protect(value) {
+                    Ok(sealed) => {
+                        *value = sealed;
+                        migrated = true;
+                    }
+                    Err(error) => tracing::warn!(%error, "could not protect a saved key"),
+                }
+            }
         }
+        let store = Self {
+            inner: Mutex::new(inner.clone()),
+            path,
+            unreadable,
+        };
+        if migrated {
+            if let Err(error) = store.flush(&inner) {
+                tracing::warn!(%error, "could not rewrite the saved keys file");
+            }
+        }
+        store
     }
 
     fn flush(&self, map: &HashMap<String, String>) -> Result<(), String> {
+        if let Some(reason) = &self.unreadable {
+            return Err(format!("the saved keys file cannot be read: {reason}"));
+        }
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let json = serde_json::to_string_pretty(map).map_err(|e| e.to_string())?;
-        std::fs::write(&self.path, json).map_err(|e| e.to_string())
+        // Write beside, then swap: a crash mid-write must not lose every key.
+        let partial = self.path.with_extension("json.partial");
+        std::fs::write(&partial, json).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| e.to_string())?;
+        }
+        std::fs::rename(&partial, &self.path).map_err(|e| e.to_string())
     }
 }
 
@@ -64,7 +186,13 @@ impl SecretStore for FileSecretStore {
             .inner
             .lock()
             .map_err(|_| "secret store lock poisoned".to_string())?;
-        Ok(inner.get(user).cloned())
+        match inner.get(user) {
+            None => Ok(None),
+            Some(value) => match value.strip_prefix(SEALED) {
+                Some(sealed) => seal::reveal(sealed).map(Some),
+                None => Ok(Some(value.clone())),
+            },
+        }
     }
 
     fn set(&self, user: &str, secret: &str) -> Result<(), String> {
@@ -72,7 +200,7 @@ impl SecretStore for FileSecretStore {
             .inner
             .lock()
             .map_err(|_| "secret store lock poisoned".to_string())?;
-        inner.insert(user.into(), secret.into());
+        inner.insert(user.into(), seal::protect(secret)?);
         self.flush(&inner)
     }
 
@@ -221,6 +349,40 @@ mod tests {
             );
         }
 
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn plaintext_keys_are_sealed_on_load_and_still_readable() {
+        let path = temp_store_file("migrate.json");
+        std::fs::write(&path, r#"{"tmdb":"plain-secret"}"#).unwrap();
+
+        let store = FileSecretStore::load(path.clone());
+        assert_eq!(store.get("tmdb").unwrap().as_deref(), Some("plain-secret"));
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("plain-secret"));
+
+        let reloaded = FileSecretStore::load(path.clone());
+        assert_eq!(
+            reloaded.get("tmdb").unwrap().as_deref(),
+            Some("plain-secret")
+        );
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_aside_not_overwritten() {
+        let path = temp_store_file("damaged.json");
+        std::fs::write(&path, "{ not json").unwrap();
+
+        let store = FileSecretStore::load(path.clone());
+        store.set("tmdb", "new").unwrap();
+
+        let aside = path.with_extension("corrupt.json");
+        assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{ not json");
+        std::fs::remove_file(&aside).ok();
         std::fs::remove_file(&path).ok();
     }
 

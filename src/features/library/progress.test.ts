@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ContentNode } from "@/api";
-import { nodeUnitLabel, unreadUnits } from "./progress";
+import i18n from "@/i18n";
+import { nodeUnitLabel, unitLabel, unreadUnits } from "./progress";
 
 function unit(
   id: string,
@@ -39,17 +40,12 @@ const TREE: ContentNode[] = [
 
 describe("unreadUnits", () => {
   it("returns countable units still to consume, in display order", () => {
-    const unread = unreadUnits(TREE, "watched");
-    expect(unread.map((n) => n.id)).toEqual(["e2", "e3"]);
-  });
-
-  it("keeps skipped nodes as candidates but drops consumed ones", () => {
-    const unread = unreadUnits(TREE, "read");
-    expect(unread.map((n) => n.id)).toEqual(["e1", "e2", "e3"]);
+    const unread = unreadUnits(TREE);
+    expect(unread.map((n) => n.id)).toEqual(["e3"]);
   });
 
   it("ignores container kinds (seasons, volumes) entirely", () => {
-    const unread = unreadUnits(TREE, "watched");
+    const unread = unreadUnits(TREE);
     expect(unread.some((n) => n.kind === "season" || n.kind === "volume")).toBe(false);
   });
 });
@@ -63,5 +59,15 @@ describe("nodeUnitLabel", () => {
   it("falls back to the display position when unnumbered", () => {
     expect(nodeUnitLabel(unit("a", "episode", 3, null))).toBe("E3");
     expect(nodeUnitLabel(unit("a", "node", 5, null))).toBe("#5");
+  });
+});
+
+describe("unitLabel", () => {
+  it("speaks the user's language and leaves other labels alone", () => {
+    const ar = i18n.getFixedT("ar");
+    expect(unitLabel("Ch12.5", ar)).toBe("الفصل 12.5");
+    expect(unitLabel("E4", ar)).toBe("الحلقة 4");
+    expect(unitLabel("#5", ar)).toBe("#5");
+    expect(unitLabel("Ch7", i18n.getFixedT("en"))).toBe("Ch7");
   });
 });

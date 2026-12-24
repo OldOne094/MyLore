@@ -18,6 +18,7 @@ use crate::application::app_health::AppHealth;
 use crate::application::backup_service::BackupService;
 use crate::application::image_service::ImageService;
 use crate::application::providers::settings::ProviderSettingsService;
+use crate::application::reading_log_service::ReadingLogService;
 use crate::application::task_service::TaskManager;
 use crate::infrastructure::keyring::{FileSecretStore, SecretStore};
 use crate::infrastructure::providers::StdEntryBuilder;
@@ -129,7 +130,12 @@ pub fn run() {
             app.manage(settings);
 
             let images_dir = data_dir.join("images");
-            app.manage(Arc::new(ImageService::new(pool.clone(), &images_dir)));
+            let images = ImageService::new(pool.clone(), &images_dir);
+            app.manage(Arc::new(ReadingLogService::new(
+                pool.clone(),
+                images.clone(),
+            )));
+            app.manage(Arc::new(images));
 
             // Backup service (MISSION-084): archives under
             // `{data_dir}/backups`, cached assets from `{data_dir}/images`.
@@ -154,56 +160,9 @@ pub fn run() {
             }
             app.manage(backups);
 
-            // NovelUpdates fetch bridge (MISSION-129): a visible mini webview
-            // lives on novelupdates.com; provider requests run inside it via
-            // same-origin fetch (HttpOnly clearance rides automatically) and
-            // answers come back through an intercepted navigation. The window
-            // hides itself after the first successful round-trip.
-            let nu_state = Arc::new(infrastructure::nu_bridge::BridgeState::default());
-            infrastructure::nu_bridge::init_global(nu_state.clone());
-            {
-                use tauri::WebviewUrl;
-                let nav_state = nu_state.clone();
-                match tauri::WebviewWindowBuilder::new(
-                    app,
-                    infrastructure::nu_bridge::WINDOW_LABEL,
-                    WebviewUrl::External(
-                        infrastructure::nu_bridge::TARGET_URL
-                            .parse()
-                            .expect("nu url"),
-                    ),
-                )
-                .inner_size(340.0, 220.0)
-                // Lifecycle that actually works (field-tested): the window
-                // must be SHOWN at creation or WebView2 never starts the
-                // page; but it is hidden again on this same setup tick, long
-                // before the first frame paints, so users never see it. A
-                // shown-then-hidden webview keeps executing scripts, fetches
-                // included. skip_taskbar keeps the taskbar clean for the
-                // brief moment and while a challenge re-surfaces it.
-                .skip_taskbar(true)
-                .on_navigation(move |url| {
-                    infrastructure::nu_bridge::handle_report_navigation(&nav_state, url)
-                })
-                .title("MyLore · NovelUpdates link")
-                .build()
-                {
-                    Ok(window) => {
-                        infrastructure::nu_bridge::attach_window(&window);
-                        let _ = window.hide(); // never visible to the user
-                        tracing::info!(
-                            window = %window.label(),
-                            "NovelUpdates bridge window started"
-                        );
-                    }
-                    Err(error) => {
-                        tracing::error!(
-                            %error,
-                            "failed to create the NovelUpdates bridge window"
-                        );
-                    }
-                }
-            }
+            // NovelUpdates fetch bridge (MISSION-129): requests run inside a
+            // webview on novelupdates.com, opened on the first request only.
+            infrastructure::nu_bridge::init_global(Arc::default(), app.handle().clone());
 
             tracing::info!(
                 ms = startup.elapsed().as_millis() as u64,
@@ -222,6 +181,13 @@ pub fn run() {
 
             Ok(())
         })
+        .on_window_event(|window, event| {
+            // The hidden NovelUpdates window must not keep the process alive
+            // after the user closes the app.
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::media::media_create,
             commands::media::media_list,
@@ -231,6 +197,7 @@ pub fn run() {
             commands::media::media_update,
             commands::media::media_overrides,
             commands::images::media_set_cover,
+            commands::images::media_set_banner,
             commands::media::media_search,
             commands::discover::search_external,
             commands::discover::provider_get_details,
@@ -332,7 +299,13 @@ pub fn run() {
             commands::media::media_add_tag,
             commands::media::media_remove_tag,
             commands::merge::merge_plan,
-            commands::merge::merge_apply
+            commands::merge::merge_apply,
+            commands::tracking::tracking_set_position,
+            commands::reading::reading_log_folder,
+            commands::reading::reading_log_set_folder,
+            commands::reading::reading_log_sync,
+            commands::reading::reading_log_resolve,
+            commands::reading::reading_history
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

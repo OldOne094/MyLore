@@ -36,7 +36,7 @@ import { EMPTY_SMART_FILTER } from "./smartFilter";
 
 function CollectionsSkeleton() {
   return (
-    <div role="status" aria-label="Loading collections" className="px-6 pt-6">
+    <div role="status" aria-busy="true" className="px-gutter pt-6">
       <div className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-4">
         {Array.from({ length: 6 }, (_, index) => (
           <div key={index} className="rounded-xl border border-border-subtle p-4">
@@ -165,7 +165,7 @@ export function CollectionsPage() {
     <section aria-label={t("nav.collections")} className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border-subtle px-5 py-3">
         <span className="text-sm tabular-nums text-text-secondary">
-          {t("collections.memberCount", { count: collections.length })}
+          {t("collections.count", { count: collections.length })}
         </span>
         <Dialog open={createOpen} onOpenChange={setCreateOpen}>
           <DialogTrigger asChild>
@@ -224,7 +224,7 @@ export function CollectionsPage() {
         </Dialog>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-6 py-5">
+      <div className="flex-1 overflow-y-auto px-gutter py-5">
         <div className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-4">
           {collections.map((collection) => (
             <div
@@ -272,7 +272,7 @@ export function CollectionsPage() {
                   size="sm"
                   aria-label={t("collections.delete")}
                   onClick={() => setDeleting(collection.id)}
-                  className="px-2 text-text-secondary hover:text-text-danger"
+                  className="px-2 text-text-secondary hover:text-danger"
                 >
                   <Trash2 size={14} aria-hidden="true" />
                 </Button>

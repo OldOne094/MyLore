@@ -126,6 +126,23 @@ describe("BackupsSection", () => {
     expect(await screen.findByText("No backups yet.")).toBeInTheDocument();
   });
 
+  it("saves how many to keep once, when the number is settled", async () => {
+    const user = userEvent.setup();
+    renderSection();
+    const saves = () =>
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([cmd]) => cmd === "backup_prefs_set")
+        .map(([, p]) => p);
+
+    const field = await screen.findByRole("spinbutton", { name: "Keep" });
+    await user.clear(field);
+    await user.type(field, "15");
+    expect(saves()).toEqual([]);
+    await user.tab();
+    expect(saves()).toEqual([expect.objectContaining({ keepCount: 15 })]);
+  });
+
   it("shows the empty state when the archive reply is not an array (MISSION-157)", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "backup_list") return { not: "a list" };

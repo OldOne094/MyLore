@@ -22,7 +22,7 @@ export function InviteDialog({ open, onOpenChange, invite, error }: InviteDialog
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent closeLabel={t("a11y.close")}>
         <DialogTitle>{t("groupsPage.inviteTitle")}</DialogTitle>
         <p className="mt-2 text-sm text-text-secondary">{t("groupsPage.inviteHint")}</p>
 

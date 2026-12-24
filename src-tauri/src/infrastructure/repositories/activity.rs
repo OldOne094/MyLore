@@ -6,7 +6,7 @@ use sqlx::Row;
 use crate::error::AppError;
 
 /// An activity-log entry.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ActivityRecord {
     pub id: String,
     pub media_id: Option<String>,

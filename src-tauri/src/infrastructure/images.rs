@@ -115,6 +115,12 @@ impl ImageClient {
             .and_then(|value| value.to_str().ok())
             .map(|value| value.split(';').next().unwrap_or(value).trim().to_string())
             .unwrap_or_else(|| "application/octet-stream".to_string());
+        // A login or challenge page served with HTTP 200 must not be cached as
+        // the cover for good.
+        let kind = mime_type.to_ascii_lowercase();
+        if !kind.starts_with("image/") && !kind.ends_with("/octet-stream") {
+            return Err(ImageError::Transient(format!("not an image: {mime_type}")));
+        }
 
         if let Some(length) = response.content_length() {
             if length > self.max_bytes as u64 {
@@ -332,6 +338,17 @@ mod tests {
             matches!(result, Err(ImageError::NotFound)),
             "a 1×1 GIF placeholder must be a permanent miss"
         );
+    }
+
+    #[tokio::test]
+    async fn an_html_page_is_never_taken_for_a_cover() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw("x".repeat(500), "text/html"))
+            .mount(&server)
+            .await;
+        let result = client_with(&server).fetch(&server.uri()).await;
+        assert!(matches!(result, Err(ImageError::Transient(_))));
     }
 
     #[tokio::test]

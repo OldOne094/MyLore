@@ -52,7 +52,7 @@ function moveItem<T>(list: T[], from: number, to: number): T[] {
 
 function MembersSkeleton() {
   return (
-    <div role="status" aria-label="Loading members" className="px-6 pt-6">
+    <div role="status" aria-busy="true" className="px-gutter pt-6">
       {Array.from({ length: 4 }, (_, index) => (
         <div key={index} className="mb-2 flex items-center gap-3 rounded-md px-3 py-2">
           <Skeleton className="size-8" />
@@ -186,7 +186,7 @@ export function CollectionDetailPage() {
 
   return (
     <section aria-label={t("nav.collections")} className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 border-b border-border-subtle px-6 py-3">
+      <div className="shrink-0 px-gutter py-3">
         <Link
           to="/collections"
           aria-label={t("collections.backAria")}
@@ -248,7 +248,7 @@ export function CollectionDetailPage() {
           )}
         </div>
       ) : (
-        <div className="flex-1 space-y-1 overflow-y-auto px-6 py-4">
+        <div className="flex-1 space-y-1 overflow-y-auto px-gutter py-4">
           {smart ? (
             <p className="px-1 pb-2 text-xs text-text-tertiary">{t("collections.computedNote")}</p>
           ) : (
@@ -312,7 +312,7 @@ export function CollectionDetailPage() {
                       size="sm"
                       aria-label={t("collections.remove")}
                       onClick={() => remove(member.media.id, member.media.title)}
-                      className="px-1.5 text-text-secondary hover:text-text-danger"
+                      className="px-1.5 text-text-secondary hover:text-danger"
                     >
                       <X size={14} aria-hidden="true" />
                     </Button>

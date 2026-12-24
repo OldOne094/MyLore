@@ -6,6 +6,7 @@
    "hidden" means to the person who has not reached that point yet. Revealing is
    per note and lasts for the session; catching up lifts the gate on its own. */
 
+import { dateLocale } from "@/lib/format";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui";
@@ -22,7 +23,7 @@ export interface SpoileredNoteProps {
 function formatStamp(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return date.toLocaleDateString(dateLocale(), { month: "short", day: "numeric" });
 }
 
 export function SpoileredNote({ note, authorName, authorProgress, gated }: SpoileredNoteProps) {

@@ -224,7 +224,12 @@ impl MediaService {
             pub_status: status.as_str().to_string(),
             format: blank_to_none(input.format),
             synopsis: blank_to_none(input.synopsis),
-            release_year: input.release_year,
+            release_year: input
+                .release_year
+                .map(u16::try_from)
+                .transpose()
+                .map_err(|_| AppError::validation("release year out of range"))?
+                .map(Into::into),
             genres,
             updated_at: Utc::now().to_rfc3339(),
             ..stored.clone()

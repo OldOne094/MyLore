@@ -96,7 +96,7 @@ export function GroupMembers({ groupId, members, myMemberId, myName }: GroupMemb
       <p className="mt-3 text-xs text-text-tertiary">{t("groupsPage.membersLocalHint")}</p>
 
       <Dialog open={adding} onOpenChange={setAdding}>
-        <DialogContent>
+        <DialogContent closeLabel={t("a11y.close")}>
           <DialogTitle>{t("groupsPage.addMember")}</DialogTitle>
           <form
             className="mt-4 flex flex-col gap-4"
@@ -148,7 +148,7 @@ export function GroupMembers({ groupId, members, myMemberId, myName }: GroupMemb
       </Dialog>
 
       <Dialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>
-        <DialogContent>
+        <DialogContent closeLabel={t("a11y.close")}>
           <DialogTitle>
             {t("groupsPage.removeMemberTitle", { name: removing?.display_name ?? "" })}
           </DialogTitle>

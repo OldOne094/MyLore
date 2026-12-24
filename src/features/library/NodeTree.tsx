@@ -96,18 +96,18 @@ export function NodeTree({
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [focusId, setFocusId] = useState<string | null>(null);
   const [anchorId, setAnchorId] = useState<string | null>(null);
-  const seeded = useRef(false);
+  const [seeded, setSeeded] = useState(false);
   const itemRefs = useRef(new Map<string, HTMLElement | null>());
   const isRtl = i18n.dir() === "rtl";
 
   const order = useMemo(() => preorderIds(nodes), [nodes]);
   const complete = consumingState(contentType);
 
-  useEffect(() => {
-    if (seeded.current || nodes.length === 0) return;
-    seeded.current = true;
+  // While rendering, not in an effect: the tree would show closed for a moment.
+  if (!seeded && nodes.length > 0) {
+    setSeeded(true);
     setExpanded(new Set(nodes.filter((node) => node.children.length > 0).map((node) => node.id)));
-  }, [nodes]);
+  }
 
   const rows = flattenVisible(nodes, expanded);
   const focusedVisible = focusId !== null && rows.some((row) => row.node.id === focusId);
@@ -259,7 +259,9 @@ export function NodeTree({
                   activate(node, event.shiftKey);
                 }
               }}
-              className="group flex cursor-pointer items-center gap-2 rounded-md py-1.5 pe-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              // Web novels run to thousands of chapters: skip drawing the rows
+              // that are off screen.
+              className="group flex cursor-pointer items-center gap-2 rounded-md py-1.5 pe-2 [contain-intrinsic-size:auto_2.25rem] [content-visibility:auto] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
               style={{ paddingInlineStart: 8 + row.depth * 16 }}
             >
               {hasChildren ? (

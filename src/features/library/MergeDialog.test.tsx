@@ -44,7 +44,8 @@ beforeEach(() => {
           merged_title: "Fairy Tail",
           conflicts: [
             { field: "synopsis", survivor: "one", duplicate: "two" },
-            { field: "release_year", survivor: "2009", duplicate: "2014" },
+            { field: "pub_status", survivor: "ongoing", duplicate: "completed" },
+            { field: "external_id.anilist", survivor: "1", duplicate: "2" },
           ],
           nodes_to_move: 3,
           move_review: true,
@@ -77,8 +78,11 @@ describe("MergeDialog", () => {
     const preview = await screen.findByText(/will be merged into/);
     expect(preview).toHaveTextContent('"Fairy Tail (Duplicate)"');
     expect(
-      screen.getByText((_, element) => element?.textContent === "Conflicts (2)"),
+      screen.getByText((_, element) => element?.textContent === "Conflicts (3)"),
     ).toBeInTheDocument();
+    for (const words of ["Synopsis", "Status", "Ongoing", "External ID (anilist)"]) {
+      expect(screen.getByText(words)).toBeInTheDocument();
+    }
     expect(vi.mocked(invoke)).toHaveBeenCalledWith("merge_plan", {
       survivorId: ID_B,
       duplicateId: ID_A,

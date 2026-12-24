@@ -133,6 +133,22 @@ describe("Skeleton", () => {
 });
 
 describe("Tabs", () => {
+  it("moves from the focused tab, not from the first one", async () => {
+    const user = userEvent.setup();
+    render(
+      <Tabs value="b" onValueChange={vi.fn()}>
+        <TabsList>
+          <TabsTrigger value="a">A</TabsTrigger>
+          <TabsTrigger value="b">B</TabsTrigger>
+          <TabsTrigger value="c">C</TabsTrigger>
+        </TabsList>
+      </Tabs>,
+    );
+    await user.click(screen.getByRole("tab", { name: "B" }));
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "C" })).toHaveFocus();
+  });
+
   function renderTabs() {
     const onValueChange = vi.fn();
     render(

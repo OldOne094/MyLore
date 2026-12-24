@@ -68,6 +68,13 @@ impl From<AssetRecord> for AssetView {
     }
 }
 
+/// Which of a media's two pictures: the 2:3 cover, or the wide background.
+#[derive(Clone, Copy)]
+pub enum ArtSlot {
+    Cover,
+    Banner,
+}
+
 /// The image download/cache pipeline.
 #[derive(Clone)]
 pub struct ImageService {
@@ -230,29 +237,33 @@ impl ImageService {
         Ok(asset.into())
     }
 
-    /// Replace, or clear, a media's cover (MISSION-167).
+    /// Replace, or clear, a media's cover (MISSION-167) or its background.
     ///
-    /// The new cover enters as an asset in the `remote` state, so the existing
+    /// The new picture enters as an asset in the `remote` state, so the existing
     /// cache policy downloads it once and serves it from disk afterwards — that
     /// is what keeps a cover working offline, and why this goes through the
     /// image pipeline instead of writing a URL onto the row. The previous asset
     /// is disposed of (row and cached file) unless something still references
-    /// it. Clearing detaches the cover and touches nothing else.
-    pub async fn set_cover(
+    /// it. Clearing detaches the picture and touches nothing else.
+    pub async fn set_art(
         &self,
         media_id: &str,
+        slot: ArtSlot,
         url: Option<&str>,
     ) -> Result<Option<AssetView>, AppError> {
         let media = media_repo::get(&self.pool, media_id)
             .await?
             .ok_or_else(|| AppError::validation("media not found"))?;
-        let previous = media.cover_asset_id.clone();
+        let (kind, previous) = match slot {
+            ArtSlot::Cover => ("cover", media.cover_asset_id.clone()),
+            ArtSlot::Banner => ("banner", media.banner_asset_id.clone()),
+        };
 
         let next = match url.map(str::trim).filter(|url| !url.is_empty()) {
             Some(url) => {
                 let asset = AssetRecord {
                     id: format!("a-{}", uuid::Uuid::new_v4()),
-                    kind: "cover".to_string(),
+                    kind: kind.to_string(),
                     remote_url: Some(url.to_string()),
                     local_path: None,
                     status: "remote".to_string(),
@@ -264,11 +275,11 @@ impl ImageService {
                     created_at: now_rfc3339(),
                 };
                 asset_repo::insert(&self.pool, &asset).await?;
-                self.point_cover_at(&media, Some(&asset.id)).await?;
+                self.point_art_at(&media, slot, Some(&asset.id)).await?;
                 Some(asset.id)
             }
             None => {
-                self.point_cover_at(&media, None).await?;
+                self.point_art_at(&media, slot, None).await?;
                 None
             }
         };
@@ -285,18 +296,54 @@ impl ImageService {
         }
     }
 
-    /// Point (or un-point) `media.cover_asset_id`, leaving every other column —
-    /// including the banner and `metadata_refreshed_at` — exactly as it was.
-    async fn point_cover_at(
+    /// Give a media without a cover one from raw image bytes (an e-reader's
+    /// own copy; there is no URL to download it from again).
+    pub async fn set_cover_bytes(&self, media_id: &str, bytes: &[u8]) -> Result<(), AppError> {
+        let mime = match bytes {
+            [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
+            [0x89, b'P', b'N', b'G', ..] => "image/png",
+            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
+            _ => return Ok(()), // unknown data: a title without a cover is fine
+        };
+        let media = media_repo::get(&self.pool, media_id)
+            .await?
+            .ok_or_else(|| AppError::validation("media not found"))?;
+        let id = format!("a-{}", uuid::Uuid::new_v4());
+        let path = self.cache.save(&id, mime, bytes)?;
+        let asset = AssetRecord {
+            id: id.clone(),
+            kind: "cover".to_string(),
+            remote_url: None,
+            local_path: Some(path.to_string_lossy().into_owned()),
+            status: "cached".to_string(),
+            mime_type: Some(mime.to_string()),
+            width: None,
+            height: None,
+            etag: None,
+            last_fetched_at: Some(now_rfc3339()),
+            created_at: now_rfc3339(),
+        };
+        asset_repo::insert(&self.pool, &asset).await?;
+        self.point_art_at(&media, ArtSlot::Cover, Some(&id)).await
+    }
+
+    /// Point (or un-point) one of the media's pictures, leaving every other
+    /// column — `metadata_refreshed_at` included — exactly as it was.
+    async fn point_art_at(
         &self,
         media: &MediaRecord,
+        slot: ArtSlot,
         asset_id: Option<&str>,
     ) -> Result<(), AppError> {
-        let next = MediaRecord {
-            cover_asset_id: asset_id.map(str::to_string),
+        let mut next = MediaRecord {
             updated_at: now_rfc3339(),
             ..media.clone()
         };
+        let column = match slot {
+            ArtSlot::Cover => &mut next.cover_asset_id,
+            ArtSlot::Banner => &mut next.banner_asset_id,
+        };
+        *column = asset_id.map(str::to_string);
         media_repo::update(&self.pool, &next).await
     }
 
@@ -639,39 +686,45 @@ mod tests {
     /// one full round-trip after another, while keeping input order.
     #[tokio::test]
     async fn resolve_many_downloads_concurrently_and_keeps_order() {
-        let h = Harness::new("concurrent.db").await;
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_delay(std::time::Duration::from_millis(400))
-                    .insert_header("content-type", "image/jpeg")
-                    .set_body_bytes(
-                        b"fake-jpeg-image-body-0000000000000000000000000000000000000000000000",
-                    ),
-            )
-            .expect(2)
-            .mount(&server)
-            .await;
-        h.insert("a-1", "remote", Some(&format!("{}/a-1.jpg", server.uri())))
-            .await;
-        h.insert("a-2", "remote", Some(&format!("{}/a-2.jpg", server.uri())))
-            .await;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        let started = std::time::Instant::now();
-        let views = h
-            .service
-            .resolve_many(&["a-2".into(), "a-1".into()])
-            .await
-            .expect("batch");
+        let h = Harness::new("concurrent.db").await;
+        // Answers nobody until both have asked: one after another never ends.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut waiting = Vec::new();
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0; 4096]).await.unwrap();
+                waiting.push(socket);
+            }
+            let body = "fake-jpeg-image-body-".repeat(4);
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: image/jpeg\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            for mut socket in waiting {
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        for id in ["a-1", "a-2"] {
+            h.insert(id, "remote", Some(&format!("http://{address}/{id}.jpg")))
+                .await;
+        }
+
+        let ids = ["a-2".to_string(), "a-1".to_string()];
+        let views = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            h.service.resolve_many(&ids),
+        )
+        .await
+        .expect("both downloads must be under way at once")
+        .expect("batch");
+        assert!(views.iter().all(|view| view.status == "cached"));
         assert_eq!(views.len(), 2);
         assert_eq!(views[0].id, "a-2", "input order kept");
         assert_eq!(views[1].id, "a-1", "input order kept");
-        assert!(
-            started.elapsed() < std::time::Duration::from_millis(700),
-            "two 400 ms downloads must overlap (serial would take >= 800 ms), took {:?}",
-            started.elapsed()
-        );
         h.pool.close().await;
         cleanup_files(&h.db_path);
     }
@@ -722,7 +775,7 @@ mod tests {
         // before the fetch is attempted, which is what this test is about.
         let view = h
             .service
-            .set_cover("m-1", Some("http://127.0.0.1:1/cover.jpg"))
+            .set_art("m-1", ArtSlot::Cover, Some("http://127.0.0.1:1/cover.jpg"))
             .await
             .expect("set cover")
             .expect("a cover to show");
@@ -742,13 +795,40 @@ mod tests {
         let h = Harness::new("cover_clear.db").await;
         seed_media_with_cover(&h.pool, "m-1", "a-old").await;
 
-        let cleared = h.service.set_cover("m-1", None).await.expect("clear");
+        let cleared = h
+            .service
+            .set_art("m-1", ArtSlot::Cover, None)
+            .await
+            .expect("clear");
         assert!(cleared.is_none(), "nothing to show");
-        assert!(h.service.set_cover("m-1", Some("   ")).await.is_ok());
+        assert!(h
+            .service
+            .set_art("m-1", ArtSlot::Cover, Some("   "))
+            .await
+            .is_ok());
 
         let stored = media_repo::get(&h.pool, "m-1").await.unwrap().unwrap();
         assert!(stored.cover_asset_id.is_none(), "detached");
         assert!(asset_repo::get(&h.pool, "a-old").await.unwrap().is_none());
+        h.pool.close().await;
+        cleanup_files(&h.db_path);
+    }
+
+    #[tokio::test]
+    async fn setting_a_background_leaves_the_cover_alone() {
+        let h = Harness::new("banner_set.db").await;
+        seed_media_with_cover(&h.pool, "m-1", "a-cover").await;
+
+        let view = h
+            .service
+            .set_art("m-1", ArtSlot::Banner, Some("http://127.0.0.1:1/wide.jpg"))
+            .await
+            .expect("set background")
+            .expect("a background to show");
+
+        let stored = media_repo::get(&h.pool, "m-1").await.unwrap().unwrap();
+        assert_eq!(stored.banner_asset_id.as_deref(), Some(view.id.as_str()));
+        assert_eq!(stored.cover_asset_id.as_deref(), Some("a-cover"));
         h.pool.close().await;
         cleanup_files(&h.db_path);
     }
@@ -763,7 +843,7 @@ mod tests {
             .unwrap();
 
         h.service
-            .set_cover("m-1", Some("http://127.0.0.1:1/cover.jpg"))
+            .set_art("m-1", ArtSlot::Cover, Some("http://127.0.0.1:1/cover.jpg"))
             .await
             .expect("set cover");
 

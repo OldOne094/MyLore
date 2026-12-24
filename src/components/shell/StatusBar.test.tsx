@@ -26,11 +26,8 @@ function renderBar() {
   );
 }
 
-/** The bar hosts the task centre (MISSION-155), which reads `task_list`; answer
-    it explicitly so a count-shaped reply never leaks into the list. */
 function countOnly(count: number) {
   vi.mocked(invoke).mockImplementation(async (cmd: string) => {
-    if (cmd === "task_list") return [];
     if (cmd === "media_count") return count;
     throw new Error(`unexpected command ${cmd}`);
   });

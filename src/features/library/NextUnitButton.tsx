@@ -1,68 +1,47 @@
 import { Play } from "lucide-react";
-import { useTranslation } from "react-i18next";
-import { useToast } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { MediaListItem } from "./api";
-import { consumingStateFor } from "./mediaFields";
-import { useMarkNextUnit } from "./progress";
+import { useMarkNext } from "./progress";
 
 /* MISSION-049 — In-grid quick control. A pill on the card's poster (icon-only
-   on the list row) that marks the next unit done in one click. It must render
-   as a sibling of the card/row `<Link>` — an interactive element nested inside
-   a link is invalid — so it sits absolutely positioned above the link and
-   swallows its own clicks. Hidden when there is nothing left to mark or in
-   select mode. */
+   on the dense list row) that marks the next unit done in one click. It must
+   render as a sibling of the card/row `<Link>` — an interactive element nested
+   inside a link is invalid — so it sits absolutely positioned above the link.
+   Hidden when there is nothing left to mark or in select mode. */
 
 export function NextUnitButton({
   item,
   dense = false,
+  quiet = false,
   className,
 }: {
   item: MediaListItem;
   dense?: boolean;
+  /** In a list, where one per row in full colour would shout. */
+  quiet?: boolean;
   className?: string;
 }) {
-  const { t } = useTranslation();
-  const toast = useToast();
-  const markNext = useMarkNextUnit();
-
-  const { next_node_id, next_label } = item.progress;
-  if (!next_node_id || !next_label) return null;
-
-  const watched = consumingStateFor(item.content_type) === "watched";
-  const aria = t(watched ? "progress.toggleWatched" : "progress.toggleRead", {
-    label: next_label,
-  });
-
-  const run = () => {
-    markNext.mutate(item.id, {
-      onSuccess: (view) => {
-        if (!view) toast.info({ title: t("quick.allCaughtUp") });
-      },
-    });
-  };
+  const next = useMarkNext(item);
+  if (!next.label) return null;
 
   return (
     <button
       type="button"
-      onClick={run}
-      disabled={markNext.isPending}
-      aria-label={aria}
-      title={aria}
+      onClick={next.run}
+      disabled={next.isPending}
+      aria-label={next.label}
+      title={next.label}
       className={cn(
-        "absolute z-10 inline-flex items-center justify-center gap-1 rounded-full border bg-bg-surface/95 shadow-sm transition-[color,background-color,border-color,scale] duration-150 ease-out hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent active:scale-[0.96] disabled:pointer-events-none disabled:opacity-60",
+        "absolute z-10 inline-flex items-center justify-center gap-1 rounded-full transition-[background-color,scale,opacity] duration-150 ease-out active:scale-[0.96] disabled:pointer-events-none disabled:opacity-60",
+        quiet
+          ? "bg-text-primary/10 text-text-primary hover:bg-accent hover:text-bg-base"
+          : "bg-accent text-bg-base shadow-sm hover:bg-accent-hover",
+        dense ? "size-6" : "h-7 px-2.5",
         className,
-        dense ? "size-6" : "h-6 px-2",
       )}
     >
-      {dense ? (
-        <Play size={11} aria-hidden="true" />
-      ) : (
-        <>
-          <Play size={10} aria-hidden="true" />
-          <span className="text-[11px] font-medium leading-none">{next_label}</span>
-        </>
-      )}
+      <Play size={11} aria-hidden="true" className="rtl:rotate-180" />
+      {dense ? null : <span className="text-xs font-semibold leading-none">{next.unit}</span>}
     </button>
   );
 }

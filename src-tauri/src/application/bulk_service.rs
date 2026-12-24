@@ -21,11 +21,11 @@ use uuid::Uuid;
 
 use crate::application::activity_service::log_status_transition;
 use crate::application::media_service::normalize_tag;
-use crate::application::tracking_service::{domain_to_record, existing_to_domain};
+use crate::application::tracking_service::{domain_to_record, existing_to_domain, today_local};
 use crate::application::trash_service::TrashService;
 use crate::domain::enums::CoreStatus;
 use crate::domain::status::apply_transition;
-use crate::domain::value_objects::{DateOnly, MediaId};
+use crate::domain::value_objects::MediaId;
 use crate::error::AppError;
 use crate::infrastructure::repositories::media::MediaFilter;
 use crate::infrastructure::repositories::{media, tracking};
@@ -121,7 +121,7 @@ impl BulkService {
         core_status: &str,
     ) -> Result<BulkResult, AppError> {
         let to = CoreStatus::from_str(core_status)?;
-        let today = DateOnly::new(Utc::now().format("%Y-%m-%d").to_string())?;
+        let today = today_local()?;
         let updated_at = Utc::now().to_rfc3339();
         let targets = resolve_targets(&self.pool, filter.as_ref(), ids).await?;
         let mut result = BulkResult {

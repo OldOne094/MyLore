@@ -1,5 +1,6 @@
 import type { ThemePreference } from "@/themes/theme";
 import type { AppLanguage } from "@/i18n";
+import { DEFAULT_LOOK, type Look } from "./look";
 
 /* MISSION-034 — Persisted preferences model. The source of truth is a Tauri
    settings store at runtime; localStorage backends it in non-Tauri contexts
@@ -14,7 +15,7 @@ export function isUiDensity(value: unknown): value is UiDensity {
 }
 
 /** Accent color personalization (user freedom layer). "classic" is the
-    built-in terracotta; anything else swaps the accent triad via the
+    built-in lamp amber; anything else swaps the accent triad via the
     data-accent attribute in tokens.css. */
 export type AccentChoice = "classic" | "ocean" | "violet" | "emerald" | "rose" | "amber";
 
@@ -33,7 +34,7 @@ export function isAccentChoice(value: unknown): value is AccentChoice {
 
 /** Swatch preview colors (light-theme values) for the settings picker. */
 export const ACCENT_SWATCH: Record<AccentChoice, string> = {
-  classic: "#b4541f",
+  classic: "#e0a02c",
   ocean: "#2563eb",
   violet: "#7c3aed",
   emerald: "#047857",
@@ -46,6 +47,7 @@ export interface Preferences {
   language: AppLanguage;
   density: UiDensity;
   accent: AccentChoice;
+  look: Look;
 }
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -53,4 +55,5 @@ export const DEFAULT_PREFERENCES: Preferences = {
   language: "en",
   density: "comfortable",
   accent: "classic",
+  look: DEFAULT_LOOK,
 };

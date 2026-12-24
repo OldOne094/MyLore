@@ -1,23 +1,21 @@
 import { Check } from "lucide-react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
-import { Badge } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { AssetView } from "@/api";
 import type { MediaListItem } from "./api";
-import { STATUS_VARIANTS } from "./mediaMeta";
 import { CoverImage } from "./CoverImage";
 import { FavoriteFlag } from "./FavoriteFlag";
 import { NextUnitButton } from "./NextUnitButton";
+import { progressText } from "./progress";
 
 /* MISSION-040 — Library list rows. `dense` is the Compact tier (DESIGN_SYSTEM
-   §8): smaller paddings (8→4), 13px text, hidden meta badges, smaller thumb.
-   MISSION-062 renders real cover art in the thumb when the parent passes a
-   resolved `cover` view (broken/missing URLs keep the placeholder icon).
-   MISSION-042 makes the row a link to the media detail page. MISSION-045 adds
-   bulk-select mode: when `selectable` the row becomes a toggle button with a
-   leading checkbox instead of a navigation link. MISSION-049 overlays the
-   icon-only next-unit control at the trailing edge. */
+   §8): smaller paddings, small text, no facts, smaller thumb. MISSION-062
+   renders real cover art in the thumb when the parent passes a resolved `cover`
+   view. MISSION-042 makes the row a link to the media detail page. MISSION-045
+   adds bulk-select mode: when `selectable` the row becomes a toggle button with
+   a leading checkbox. MISSION-049 overlays the next-unit control at the
+   trailing edge. */
 
 export interface MediaRowProps {
   item: MediaListItem;
@@ -38,25 +36,14 @@ export function MediaRow({
   onToggle,
 }: MediaRowProps) {
   const { t } = useTranslation();
-
-  const checkbox = selectable ? (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "flex size-4 shrink-0 items-center justify-center rounded-sm border",
-        selected ? "border-accent bg-accent text-bg-surface" : "border-border-strong bg-bg-surface",
-      )}
-    >
-      {selected && <Check size={12} />}
-    </span>
-  ) : null;
+  const where = progressText(item.progress, t);
 
   const body = (
     <>
       <div
         className={cn(
-          "flex shrink-0 items-center justify-center overflow-hidden rounded-sm bg-bg-hover text-text-tertiary",
-          dense ? "size-7" : "size-10",
+          "flex shrink-0 items-center justify-center overflow-hidden rounded-[0.25rem] bg-bg-hover text-text-tertiary",
+          dense ? "h-9 w-6" : "h-14 w-[2.35rem]",
         )}
       >
         <CoverImage
@@ -67,34 +54,35 @@ export function MediaRow({
         />
       </div>
 
-      <h3
-        dir="auto"
-        className={cn(
-          "min-w-0 flex-1 truncate font-medium text-text-primary",
-          dense ? "text-xs" : "text-sm",
+      <div className="min-w-0 flex-1 text-start">
+        <h3
+          dir="auto"
+          className={cn(
+            "truncate font-semibold text-text-primary",
+            dense ? "text-sm" : "text-base",
+          )}
+        >
+          {item.title}
+        </h3>
+        {dense ? null : (
+          <p className="flex gap-x-4 truncate text-sm text-text-secondary">
+            <span>{t(`contentType.${item.content_type}`)}</span>
+            <span>{t(`pubStatus.${item.pub_status}`)}</span>
+            {item.release_year ? <span className="tabular-nums">{item.release_year}</span> : null}
+          </p>
         )}
-      >
-        {item.title}
-      </h3>
+      </div>
 
       {item.favorite && <FavoriteFlag />}
-
-      <Badge variant="accent" className={cn(dense && "hidden")}>
-        {t(`contentType.${item.content_type}`)}
-      </Badge>
-      <Badge
-        variant={STATUS_VARIANTS[item.pub_status] ?? "neutral"}
-        className={cn(dense && "hidden")}
-      >
-        {t(`pubStatus.${item.pub_status}`)}
-      </Badge>
-
-      {item.release_year ? (
-        <span className="shrink-0 text-xs tabular-nums text-text-tertiary">
-          {item.release_year}
-        </span>
+      {where ? (
+        <span className="shrink-0 text-sm tabular-nums text-text-secondary">{where}</span>
       ) : null}
     </>
+  );
+
+  const rowClasses = cn(
+    "flex w-full items-center gap-3 rounded-md transition-colors duration-150 ease-out hover:bg-text-primary/8 focus-visible:outline-offset-0",
+    dense ? "px-2 py-0.5" : "px-3 py-1.5",
   );
 
   if (selectable) {
@@ -104,34 +92,35 @@ export function MediaRow({
         aria-pressed={selected}
         aria-label={item.title}
         onClick={() => onToggle?.(item.id)}
-        className={cn(
-          "flex w-full items-center gap-3 rounded-md border bg-bg-surface transition-colors duration-150 ease-out hover:border-border-subtle hover:bg-bg-hover",
-          dense ? "px-2 py-1" : "px-3 py-2",
-          selected ? "border-accent ring-1 ring-accent" : "border-transparent",
-        )}
+        className={cn(rowClasses, selected && "bg-text-primary/12")}
       >
-        {checkbox}
+        <span
+          aria-hidden="true"
+          className={cn(
+            "flex size-5 shrink-0 items-center justify-center rounded-sm border",
+            selected
+              ? "border-accent bg-accent text-bg-base"
+              : "border-border-strong bg-bg-surface",
+          )}
+        >
+          {selected && <Check size={13} />}
+        </span>
         {body}
       </button>
     );
   }
 
-  const hasNext = Boolean(item.progress.next_node_id);
-
   return (
-    <div className={cn("relative", dense ? "px-2 py-1" : "px-3 py-2")}>
+    <div className="relative">
       <Link
         to={`/library/${item.id}`}
         aria-label={item.title}
-        className={cn(
-          "flex w-full items-center gap-3 rounded-md border border-transparent bg-bg-surface transition-colors duration-150 ease-out hover:border-border-subtle hover:bg-bg-hover",
-          dense ? "px-2 py-1" : "px-3 py-2",
-          hasNext && "pe-10",
-        )}
+        data-media-id={item.id}
+        className={cn(rowClasses, item.progress.next_label && (dense ? "pe-11" : "pe-32"))}
       >
         {body}
       </Link>
-      <NextUnitButton item={item} dense={dense} className="end-3 top-1/2 -translate-y-1/2" />
+      <NextUnitButton item={item} dense={dense} quiet className="end-3 top-1/2 -translate-y-1/2" />
     </div>
   );
 }

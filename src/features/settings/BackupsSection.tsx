@@ -169,10 +169,19 @@ export function BackupsSection() {
                 type="number"
                 min={1}
                 max={100}
-                value={prefs.keep_count}
-                onChange={(event) => {
+                key={prefs.keep_count}
+                defaultValue={prefs.keep_count}
+                // On leaving the field: typing "15" must not keep only 1 on the way.
+                onBlur={(event) => {
                   const keep = Number(event.target.value);
-                  if (keep >= 1 && keep <= 100) savePrefs.mutate({ ...prefs, keep_count: keep });
+                  if (!Number.isInteger(keep) || keep < 1 || keep > 100) {
+                    event.target.value = String(prefs.keep_count);
+                  } else if (keep !== prefs.keep_count) {
+                    savePrefs.mutate({ ...prefs, keep_count: keep });
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") event.currentTarget.blur();
                 }}
                 className="w-16 rounded-md border border-border-strong bg-bg-surface px-2 py-1 text-sm tabular-nums text-text-primary focus:border-accent focus:outline-none"
                 aria-label={t("settings.backupsKeep")}
@@ -223,7 +232,7 @@ export function BackupsSection() {
                   <span
                     className={cn(
                       "w-10 text-end text-xs",
-                      validity[entry.path] === "bad" && "text-destructive",
+                      validity[entry.path] === "bad" && "text-danger",
                     )}
                   >
                     {validity[entry.path] === "ok"
@@ -297,7 +306,10 @@ export function BackupsSection() {
                 {t("settings.backupsRestoreFinished")}
               </p>
             ) : restoreTask?.state === "failed" ? (
-              <p className="text-text-secondary">{restoreTask.error}</p>
+              <div role="alert" className="flex flex-col gap-1 text-text-secondary">
+                <p>{restoreTask.error}</p>
+                <p>{t("settings.backupsRestoreRestart")}</p>
+              </div>
             ) : restoreTaskId ? (
               <p className="text-text-secondary" role="status">
                 {t("settings.backupsRestoring")}

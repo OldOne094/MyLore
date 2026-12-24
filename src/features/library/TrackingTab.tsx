@@ -1,7 +1,13 @@
 import { Activity, Hand, RefreshCcw, Zap } from "lucide-react";
+import { formatDate } from "@/lib/format";
 import { useTranslation } from "react-i18next";
-import { Button, EmptyState, Skeleton, useToast } from "@/components/ui";
+import { useState } from "react";
+import { Button, EmptyState, InputField, Skeleton, useToast } from "@/components/ui";
 import { cn } from "@/lib/cn";
+import { useMediaDetailQuery, useMediaNodesQuery } from "./api";
+import { usesCounter } from "./mediaFields";
+import { unitLabel, useSetPosition } from "./progress";
+import type { TFunction } from "i18next";
 import { useSetAutoTrack, useSetStatus, useTrackingQuery } from "./tracking";
 
 /* MISSION-048/052 — Tracking tab. Exclusive status picker (7 core statuses,
@@ -16,9 +22,9 @@ interface DnfProgress {
   next_label: string | null;
 }
 
-function dnfValue(progress: DnfProgress): string {
+function dnfValue(progress: DnfProgress, t: TFunction): string {
   const parts = [
-    progress.next_label,
+    progress.next_label && unitLabel(progress.next_label, t),
     progress.percent != null ? `${progress.percent}%` : null,
   ].filter(Boolean) as string[];
   return parts.join(" · ");
@@ -65,12 +71,6 @@ const STATUS_PILLS: Record<string, { selected: string; hover: string }> = {
   },
 };
 
-function formatDate(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
-}
-
 function MetaItem({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex flex-col gap-0.5">
@@ -82,7 +82,7 @@ function MetaItem({ label, value }: { label: string; value: string }) {
 
 function TrackingSkeleton() {
   return (
-    <div role="status" aria-label="tracking" className="flex flex-col gap-6">
+    <div role="status" aria-busy="true" className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
         <Skeleton className="h-4 w-40" />
         <Skeleton className="h-3 w-72" />
@@ -97,6 +97,45 @@ function TrackingSkeleton() {
         <Skeleton className="h-4 w-48" />
       </div>
     </div>
+  );
+}
+
+/** "I finished number N", for titles that came without a chapter list. */
+function PositionForm({ mediaId, current }: { mediaId: string; current: number }) {
+  const { t } = useTranslation();
+  const nodes = useMediaNodesQuery(mediaId);
+  const detail = useMediaDetailQuery(mediaId);
+  const setPosition = useSetPosition(mediaId);
+  const [draft, setDraft] = useState<string | null>(null);
+
+  const type = detail.data?.content_type;
+  const serial = type && (usesCounter(type, "chCount") || usesCounter(type, "epCount"));
+  if (!serial || nodes.data?.length !== 0) return null;
+
+  const value = draft ?? String(current);
+  const valid = /^\d{1,6}$/.test(value.trim());
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (valid) setPosition.mutate(Number(value), { onSuccess: () => setDraft(null) });
+      }}
+    >
+      <h2 className="text-sm font-medium text-text-primary">{t("tracking.positionTitle")}</h2>
+      <p className="mt-1 text-xs text-text-secondary">{t("tracking.positionHint")}</p>
+      <div className="mt-4 flex items-end gap-2">
+        <InputField
+          label={t("tracking.positionField")}
+          inputMode="numeric"
+          value={value}
+          onChange={(event) => setDraft(event.target.value)}
+          className="w-28 tabular-nums"
+        />
+        <Button type="submit" disabled={!valid || draft === null || setPosition.isPending}>
+          {t("tracking.positionSave")}
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -174,6 +213,8 @@ export function TrackingTab({ mediaId }: { mediaId: string }) {
         </div>
       </section>
 
+      <PositionForm mediaId={mediaId} current={data?.progress?.completed ?? 0} />
+
       <section aria-labelledby="tracking-mode-heading">
         <h2 id="tracking-mode-heading" className="text-sm font-medium text-text-primary">
           {t("tracking.modeTitle")}
@@ -228,7 +269,7 @@ export function TrackingTab({ mediaId }: { mediaId: string }) {
             {data.core_status === "dropped" &&
             data.progress &&
             (data.progress.next_label || data.progress.percent != null) ? (
-              <MetaItem label={t("tracking.dnfTitle")} value={dnfValue(data.progress)} />
+              <MetaItem label={t("tracking.dnfTitle")} value={dnfValue(data.progress, t)} />
             ) : null}
           </dl>
         ) : (

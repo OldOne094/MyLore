@@ -125,6 +125,9 @@ impl ImportService {
                 external_ids.push(own);
             }
         }
+        // A media holds one id per provider; keep the first of any repeats.
+        let mut providers = std::collections::HashSet::new();
+        external_ids.retain(|id| providers.insert(id.provider().as_str().to_string()));
 
         let library = media_repo::identity_candidates(&self.pool).await?;
         if let Some(m) = identity::best_match(&titles, &external_ids, &library) {
@@ -147,7 +150,7 @@ impl ImportService {
         }
 
         let media_id = self
-            .persist_media(provider, &details, &external_ids)
+            .persist_media(provider, &details, &titles, &external_ids)
             .await?;
 
         if let Err(error) = self
@@ -179,6 +182,7 @@ impl ImportService {
         &self,
         provider: &str,
         details: &ProviderMedia,
+        titles: &Title,
         external_ids: &[ExternalId],
     ) -> Result<MediaId, AppError> {
         let now = Utc::now().to_rfc3339();
@@ -223,8 +227,8 @@ impl ImportService {
             id: id.as_str().to_string(),
             content_type: details.content_type.as_str().to_string(),
             format: details.format.clone(),
-            title_main: details.title_main.clone(),
-            title_original: details.title_original.clone(),
+            title_main: titles.main().to_string(),
+            title_original: titles.original().map(str::to_string),
             synopsis: details.synopsis.clone(),
             pub_status: details.pub_status.as_str().to_string(),
             start_date: details.start_date.clone(),
@@ -244,8 +248,8 @@ impl ImportService {
             metadata_refreshed_at: Some(now.clone()),
             created_at: now.clone(),
             updated_at: now,
-            alt_titles: details
-                .alt_titles
+            alt_titles: titles
+                .alternatives()
                 .iter()
                 .map(|title| AltTitle {
                     lang: String::new(),

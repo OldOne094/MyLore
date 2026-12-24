@@ -1,81 +1,114 @@
-import { LayoutDashboard, Plus, RefreshCcw, Search, Zap } from "lucide-react";
+import { LayoutDashboard, Library, Plus, RefreshCcw, Upload, Zap } from "lucide-react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { Link } from "react-router";
+import type { AssetView } from "@/api";
 import { Button, EmptyState, Skeleton } from "@/components/ui";
+import { ImportFileDialog } from "@/features/import/ImportFileDialog";
 import { AddMediaDialog } from "@/features/library/AddMediaDialog";
-import { MediaRow } from "@/features/library/MediaRow";
+import { Book } from "@/features/library/Book";
+import { unitLabel } from "@/features/library/progress";
+import { useLook } from "@/preferences/usePreferences";
+import { useAssetViews, useMediaDetailQuery } from "@/features/library/api";
+import { LogNextButton, MediaSummary } from "@/features/library/MediaSummary";
+import { PosterLink } from "@/features/library/Poster";
+import { useRoomArt, useSpotlight } from "@/features/library/spotlight";
 import { useDashboardSummaryQuery, type MediaListItem } from "./api";
 
-/* MISSION-050 — Dashboard home (REQ-DASH-001). A calm, empty-by-default widget
-   grid: Continue reading/watching (resumes the in-progress titles via the
-   shared quick controls), Recently completed, Recently added, and Quick
-   actions. Widgets are not draggable in the MVP and stay simple text+list
-   cards; each list reuses the library MediaRow so every row carries its
-   progress bar and next-unit control. */
+/* Home (MISSION-050, REQ-DASH-001). A stage for the title being looked at, over
+   shelves of covers: continue, recently added, recently completed. Moving along
+   a shelf changes the stage and the room; logging the next chapter is one press
+   away without opening anything. */
 
-function DashboardSkeleton() {
+const NO_ITEMS: MediaListItem[] = [];
+
+function HomeSkeleton() {
   const { t } = useTranslation();
   return (
-    <section aria-label={t("nav.dashboard")} role="status" className="px-6 py-5">
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="flex flex-wrap gap-2">
-          <Skeleton className="h-9 w-28" />
-          <Skeleton className="h-9 w-28" />
-          <Skeleton className="h-9 w-28" />
-        </div>
-        <div className="rounded-md bg-bg-surface p-3 lg:col-span-2">
-          <Skeleton className="h-4 w-40" />
-          <div className="mt-3 flex flex-col gap-1">
-            <Skeleton className="h-10" />
-            <Skeleton className="h-10" />
-          </div>
-        </div>
-        <div className="rounded-md bg-bg-surface p-3">
-          <Skeleton className="h-4 w-40" />
-          <div className="mt-3 flex flex-col gap-1">
-            <Skeleton className="h-10" />
-            <Skeleton className="h-10" />
-          </div>
-        </div>
-        <div className="rounded-md bg-bg-surface p-3">
-          <Skeleton className="h-4 w-40" />
-          <div className="mt-3 flex flex-col gap-1">
-            <Skeleton className="h-10" />
-            <Skeleton className="h-10" />
-          </div>
-        </div>
+    <section
+      aria-label={t("nav.dashboard")}
+      role="status"
+      className="flex h-full flex-col justify-end gap-3 overflow-hidden px-gutter pb-8"
+    >
+      <Skeleton className="h-14 w-2/5" />
+      <Skeleton className="h-5 w-1/4" />
+      <Skeleton className="h-5 w-1/2" />
+      <div className="mt-10 flex gap-4">
+        {Array.from({ length: 8 }, (_, index) => (
+          <Skeleton key={index} className="aspect-[2/3] w-poster shrink-0" />
+        ))}
       </div>
     </section>
   );
 }
 
-function Widget({ title, empty, items }: { title: string; empty: string; items: MediaListItem[] }) {
+function AddTitle({ variant }: { variant: "primary" | "ghost" }) {
+  const { t } = useTranslation();
   return (
-    <section className="rounded-md border border-border-subtle bg-bg-surface p-4">
-      <h2 className="text-sm font-semibold text-text-primary">{title}</h2>
-      {items.length === 0 ? (
-        <p className="mt-2 text-sm text-text-tertiary">{empty}</p>
-      ) : (
-        <ul className="mt-3 flex flex-col gap-1">
-          {items.map((item) => (
-            <li key={item.id}>
-              <MediaRow item={item} />
-            </li>
-          ))}
-        </ul>
-      )}
+    <AddMediaDialog
+      trigger={
+        <Button variant={variant} size={variant === "ghost" ? "sm" : "md"}>
+          <Plus size={16} aria-hidden="true" />
+          {t("dashboard.quickAdd")}
+        </Button>
+      }
+    />
+  );
+}
+
+function Shelf({
+  title,
+  items,
+  litId,
+  covers,
+}: {
+  title: string;
+  items: MediaListItem[];
+  litId: string | undefined;
+  covers: Map<string, AssetView>;
+}) {
+  return (
+    <section className="snap-start">
+      <h2 className="px-gutter text-md font-bold text-text-primary">{title}</h2>
+      <ul className="no-scrollbar flex gap-4 overflow-x-auto scroll-px-gutter px-gutter pb-7 pt-3">
+        {items.map((item) => (
+          <li key={item.id} className="w-poster shrink-0">
+            <PosterLink
+              item={item}
+              cover={covers.get(item.cover_asset_id ?? "")}
+              named
+              lit={item.id === litId}
+              morph={false}
+            />
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
 
 export function DashboardPage() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { data, isLoading, isError, refetch } = useDashboardSummaryQuery();
 
-  const openQuickCapture = () => window.dispatchEvent(new Event("mylore:open-quick-capture"));
+  const reading = data?.continue_watching ?? NO_ITEMS;
+  const added = data?.recently_added ?? NO_ITEMS;
+  const completed = data?.recently_completed ?? NO_ITEMS;
+  const { hiddenShelves } = useLook();
+  const all = useMemo(() => [...reading, ...added, ...completed], [reading, added, completed]);
 
-  if (isLoading) return <DashboardSkeleton />;
+  const { lit, bind } = useSpotlight(all);
+  const detail = useMediaDetailQuery(lit?.id ?? "").data;
+  useRoomArt(lit ? detail : null, true);
+
+  const coverIds = useMemo(() => all.flatMap((item) => item.cover_asset_id ?? []), [all]);
+  const { data: assets } = useAssetViews(coverIds);
+  const covers = useMemo(() => new Map((assets ?? []).map((a) => [a.id, a])), [assets]);
+
+  // Resolved on its own too, so the title page opens with it ready.
+  const { data: litCover } = useAssetViews(lit?.cover_asset_id ? [lit.cover_asset_id] : []);
+
+  if (isLoading) return <HomeSkeleton />;
 
   if (isError) {
     return (
@@ -93,49 +126,96 @@ export function DashboardPage() {
     );
   }
 
-  const summary = data ?? { continue_watching: [], recently_completed: [], recently_added: [] };
-
-  return (
-    <section aria-label={t("nav.dashboard")} className="px-6 py-5">
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section className="rounded-md border border-border-subtle bg-bg-surface p-4 lg:col-span-2">
-          <h2 className="text-sm font-semibold text-text-primary">{t("dashboard.quickActions")}</h2>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <AddMediaDialog
+  if (!lit) {
+    return (
+      <EmptyState
+        icon={Library}
+        title={t("dashboard.emptyTitle")}
+        hint={t("dashboard.emptyHint")}
+        className="h-full"
+        action={
+          <div className="flex gap-3">
+            <AddTitle variant="primary" />
+            <ImportFileDialog
               trigger={
-                <Button>
-                  <Plus size={16} aria-hidden="true" />
-                  {t("dashboard.quickAdd")}
+                <Button variant="secondary">
+                  <Upload size={16} aria-hidden="true" />
+                  {t("library.import")}
                 </Button>
               }
             />
-            <Button variant="secondary" onClick={openQuickCapture}>
-              <Zap size={16} aria-hidden="true" />
-              {t("dashboard.quickCapture")}
-            </Button>
-            <Button variant="secondary" onClick={() => navigate("/search")}>
-              <Search size={16} aria-hidden="true" />
-              {t("dashboard.searchLibrary")}
-            </Button>
           </div>
-        </section>
+        }
+      />
+    );
+  }
 
-        <Widget
-          title={t("dashboard.continue")}
-          empty={t("dashboard.continueEmpty")}
-          items={summary.continue_watching}
-        />
-        <Widget
-          title={t("dashboard.completed")}
-          empty={t("dashboard.completedEmpty")}
-          items={summary.recently_completed}
-        />
-        <Widget
-          title={t("dashboard.added")}
-          empty={t("dashboard.addedEmpty")}
-          items={summary.recently_added}
+  const shelves = [
+    { id: "continue" as const, items: reading },
+    { id: "added" as const, items: added },
+    { id: "completed" as const, items: completed },
+  ].filter((shelf) => shelf.items.length > 0 && !hiddenShelves.includes(shelf.id));
+
+  return (
+    <div className="flex h-full min-h-[30rem] flex-col">
+      <div className="flex min-h-0 flex-1 items-end justify-between gap-10 px-gutter pb-5 pt-1">
+        <section
+          key={lit.id}
+          aria-label={t("dashboard.focused")}
+          className="reveal flex min-h-0 max-w-[54rem] flex-1 flex-col items-start gap-3"
+        >
+          <MediaSummary item={lit} synopsis={detail?.synopsis}>
+            <LogNextButton item={lit} />
+            <Button asChild variant="secondary">
+              <Link to={`/library/${lit.id}`} viewTransition>
+                {t("dashboard.open")}
+              </Link>
+            </Button>
+          </MediaSummary>
+        </section>
+        <Book
+          key={`book-${lit.id}`}
+          title={lit.title}
+          contentType={lit.content_type}
+          cover={litCover?.[0] ?? covers.get(lit.cover_asset_id ?? "")}
+          progress={lit.progress}
+          page={lit.progress.next_label ? unitLabel(lit.progress.next_label, t) : null}
+          viewTransitionName="book"
+          className="book-home"
         />
       </div>
-    </section>
+
+      <div className="relative shrink-0">
+        <div className="absolute end-[var(--gutter)] top-0 z-10 flex gap-1">
+          <AddTitle variant="ghost" />
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => window.dispatchEvent(new Event("mylore:open-quick-capture"))}
+          >
+            <Zap size={16} aria-hidden="true" />
+            {t("dashboard.quickCapture")}
+          </Button>
+        </div>
+        {/* One shelf in view, with the next one's heading showing below it. */}
+        <div
+          {...bind}
+          className="no-scrollbar snap-y snap-mandatory overflow-y-auto"
+          style={{
+            height: `calc(var(--poster) * 1.5 + ${shelves.length > 1 ? "6.5rem" : "4.5rem"})`,
+          }}
+        >
+          {shelves.map((shelf) => (
+            <Shelf
+              key={shelf.id}
+              title={t(`dashboard.${shelf.id}`)}
+              items={shelf.items}
+              litId={lit.id}
+              covers={covers}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }

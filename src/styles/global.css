@@ -21,9 +21,20 @@ body {
   -webkit-text-size-adjust: 100%;
 }
 
+:root {
+  transition: --bg-base 0.7s ease;
+}
+
+h1,
+h2 {
+  font-family: var(--font-display);
+}
+
 /* Fill the viewport so the shell's h-screen chain never breaks. */
 #root {
   height: 100%;
+  /* The page turns in space behind the menu; it must not make room to scroll. */
+  overflow: clip;
 }
 
 /* Focus ring: 2px accent with a 3px gap. Implemented as outline+offset so the
@@ -197,4 +208,596 @@ body {
 
 ::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+/* ---------------------------------------------------------------------------
+ * Backdrop: the background of the title being looked at fills the window. One
+ * without a background lights the room with its cover instead. Both sink into the room colour towards the text
+ * (it mirrors with the writing direction).
+ * ------------------------------------------------------------------------- */
+.backdrop,
+.main-menu {
+  --to-end: to right;
+}
+
+[dir="rtl"] :is(.backdrop, .main-menu) {
+  --to-end: to left;
+}
+
+.backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.backdrop-art,
+.backdrop-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.backdrop-art {
+  opacity: 0;
+  transform: scale(1.05)
+    translate(calc(var(--px, 0) * -1.4% * var(--depth)), calc(var(--py, 0) * -1.4% * var(--depth)));
+  transition:
+    opacity 0.6s ease,
+    transform 0.9s var(--ease-out);
+}
+
+.backdrop-art[data-on="true"] {
+  opacity: var(--art);
+}
+
+.backdrop-layer {
+  background-color: var(--bg-base);
+  animation: mylore-fade-in 0.6s ease;
+}
+
+.backdrop img {
+  position: absolute;
+  object-fit: cover;
+}
+
+.backdrop-light {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  filter: blur(48px) saturate(1.2);
+  transform: scale(1.2);
+}
+
+.backdrop-wide {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-position: center 25%;
+  animation: settle 14s var(--ease-out) both;
+}
+
+@keyframes settle {
+  from {
+    scale: 1.12;
+  }
+}
+
+.backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--bg-base) 88%, transparent),
+      transparent 8rem
+    ),
+    linear-gradient(to top, var(--bg-base) 20%, transparent 62%),
+    linear-gradient(
+      var(--to-end),
+      color-mix(in srgb, var(--bg-base) 78%, transparent) 40%,
+      transparent 72%
+    );
+}
+
+.backdrop[data-dim="true"]::after {
+  background: color-mix(in srgb, var(--bg-base) 80%, transparent);
+}
+
+.backdrop[data-dim="true"] .backdrop-wide {
+  display: none;
+}
+
+/* The main menu: the page steps back and turns aside, the words come forward. */
+.shell {
+  transform-origin: center;
+  transition:
+    transform 0.6s var(--ease-out),
+    filter 0.6s var(--ease-out),
+    border-radius 0.6s var(--ease-out);
+}
+
+.shell:has(.menu-trigger[data-state="open"]) {
+  transform: perspective(1500px) translateX(calc(var(--flip) * 46%)) scale(0.72)
+    rotateY(calc(var(--flip) * -26deg * var(--depth)));
+  border-radius: 1.5rem;
+  filter: brightness(0.75);
+}
+
+.main-menu {
+  background: linear-gradient(var(--to-end), var(--bg-base) 50%, transparent 85%);
+}
+
+/* A narrow window has no room beside the names, so the page only peeks in. */
+@media (width < 75rem) {
+  .main-menu {
+    background: linear-gradient(var(--to-end), var(--bg-base) 72%, transparent 110%);
+  }
+}
+
+.main-menu nav > * {
+  animation: menu-item 0.5s calc(var(--i) * 28ms) var(--ease-out) backwards;
+}
+
+@keyframes menu-item {
+  from {
+    opacity: 0;
+    transform: perspective(900px) translateX(calc(var(--flip) * -3rem))
+      rotateY(calc(var(--flip) * 50deg * var(--depth)));
+  }
+}
+
+.main-menu-item {
+  font-size: clamp(1.25rem, 5.2vh, 3.25rem);
+  line-height: 1.5;
+  transition:
+    color var(--duration-base) var(--ease-out),
+    opacity var(--duration-base) var(--ease-out);
+}
+
+.main-menu nav:is(:hover, :focus-within) .main-menu-item:not(:hover, :focus-visible) {
+  opacity: 0.7;
+}
+
+/* A cover on a shelf or in the library wall: it leans towards the pointer and
+   catches the light where the pointer is. */
+.poster {
+  position: relative;
+  display: block;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: var(--corner);
+  background-color: var(--bg-hover);
+  transition:
+    transform 0.35s var(--ease-out),
+    box-shadow 0.35s var(--ease-out);
+}
+
+.poster::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    circle at calc(50% + var(--tx, 0) * 50%) calc(50% + var(--ty, 0) * 50%),
+    rgb(255 255 255 / 0.38),
+    transparent 55%
+  );
+  transition: opacity 0.35s ease;
+}
+
+.poster:hover {
+  z-index: 1;
+  transform: perspective(700px) rotateX(calc(var(--ty, 0) * -11deg * var(--depth)))
+    rotateY(calc(var(--tx, 0) * 13deg * var(--depth))) scale(1.05);
+  box-shadow: 0 1.2rem 2.4rem rgb(0 0 0 / 0.45);
+}
+
+.poster:hover::after {
+  opacity: min(1, var(--depth));
+}
+
+.poster:focus-visible {
+  outline-width: 3px;
+  z-index: 1;
+  transform: scale(1.05);
+  box-shadow: 0 1rem 2.2rem rgb(0 0 0 / 0.45);
+}
+
+.poster[data-lit="true"] {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* Over artwork the bar keeps one look: theme colours vanish on it. */
+.poster-progress {
+  background-color: rgb(0 0 0 / 0.6);
+}
+
+.poster-progress > * {
+  background-color: #ffc857;
+}
+
+/* Cover of a title without art: bound cloth in the title's own colour (--cloth),
+ * dark enough for white lettering at every hue. */
+.cloth {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      circle at 75% 20%,
+      hsl(calc(var(--cloth) + 35) 60% 55% / 0.45),
+      transparent 60%
+    ),
+    repeating-linear-gradient(45deg, rgb(255 255 255 / 0.03) 0 1px, transparent 1px 4px),
+    linear-gradient(160deg, hsl(var(--cloth) 48% 27%), hsl(calc(var(--cloth) + 25) 55% 13%));
+}
+
+.book[data-plain="true"] .book-title {
+  color: white;
+}
+
+.book[data-plain="true"] {
+  --border-strong: hsl(var(--cloth) 48% 24%);
+  --bg-hover: hsl(var(--cloth) 48% 20%);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+[dir="rtl"] {
+  --flip: -1;
+}
+
+/* ---------------------------------------------------------------------------
+ * The library in space. Each cover turns by how far it is from the middle:
+ * --at is 0 there and 1 at the next place, set by LibraryFlow.
+ * ------------------------------------------------------------------------- */
+.flow {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+}
+
+.flow-slot {
+  position: absolute;
+  top: 0;
+  display: flex;
+  justify-content: center;
+  scroll-snap-align: center;
+}
+
+.flow-slot[data-lit="true"] {
+  z-index: 2;
+}
+
+.flow-cover {
+  flex-shrink: 0;
+  /* Without it every cover is redrawn on every frame of a scroll. */
+  will-change: transform;
+  padding-top: 1.75rem;
+  -webkit-box-reflect: below 4px linear-gradient(transparent 80%, rgb(0 0 0 / 0.3));
+  --side: clamp(-1, var(--at, 0) * var(--flip), 1);
+  --away: max(var(--side), var(--side) * -1);
+  transform: perspective(1100px) translateX(calc(var(--side) * 14%))
+    translateZ(calc(var(--away) * -130px * var(--depth)))
+    rotateY(calc(var(--side) * -48deg * var(--depth)));
+}
+
+.flow .poster[data-lit="true"] {
+  outline: none;
+  box-shadow: 0 1.5rem 3.5rem rgb(0 0 0 / 0.5);
+}
+
+.flow .poster:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  transform: none;
+}
+
+/* ---------------------------------------------------------------------------
+ * The title as a volume (features/library/Book.tsx). Sizes hang on --h.
+ * ------------------------------------------------------------------------- */
+.book {
+  --half: calc(var(--h) * var(--thick) / 2);
+  --turn: 1;
+  --paper: #efe6d2;
+  position: relative;
+  flex-shrink: 0;
+  width: calc(var(--h) * 2 / 3);
+  height: var(--h);
+  perspective: 2400px;
+}
+
+.book[data-bound="right"] {
+  --turn: -1;
+}
+
+.book-home {
+  height: min(92%, 27rem);
+  width: auto;
+  aspect-ratio: 2 / 3;
+  container-type: size;
+  margin-inline-end: clamp(1rem, 6vw, 7rem);
+}
+
+.book-home > * {
+  --h: 100cqh;
+  --half: calc(var(--h) * var(--thick) / 2);
+}
+
+.book-title-page {
+  --h: min(66vh, 52vw, 44rem);
+  position: sticky;
+  top: 5vh;
+  margin-inline: clamp(1rem, 4vw, 5rem) clamp(0.5rem, 3vw, 4rem);
+}
+
+.book-body {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform: rotateX(calc((4deg - var(--py, 0) * 9deg) * var(--depth)))
+    rotateY(calc((var(--turn) * 27deg + var(--px, 0) * 16deg) * var(--depth)));
+  transition: transform 0.7s var(--ease-out);
+  animation: book-in 0.8s var(--ease-out) backwards;
+}
+
+@keyframes book-in {
+  from {
+    opacity: 0;
+    transform: translateZ(-260px) rotateY(calc(var(--turn) * 95deg * var(--depth)));
+  }
+}
+
+.book-front,
+.book-back,
+.book-paper,
+.book-leaf,
+.book-inside,
+.book-cover {
+  position: absolute;
+  inset: 0;
+  border-radius: calc(var(--corner) / 2);
+}
+
+.book-front,
+.book-leaf {
+  transform-origin: left;
+  transform: translateZ(var(--half));
+  transform-style: preserve-3d;
+}
+
+.book[data-bound="right"] :is(.book-front, .book-leaf) {
+  transform-origin: right;
+}
+
+.book-cover {
+  overflow: hidden;
+  background-color: var(--bg-hover);
+  backface-visibility: hidden;
+  transform: translateZ(0.5px);
+}
+
+/* The hinge, and the light sliding over the cover as it leans. */
+.book-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      calc(var(--turn) * 90deg),
+      rgb(0 0 0 / 0.28),
+      rgb(255 255 255 / 0.16) 2.5%,
+      rgb(0 0 0 / 0.2) 4.5%,
+      transparent 8%
+    ),
+    linear-gradient(
+      115deg,
+      transparent calc(30% + var(--px, 0) * 30%),
+      rgb(255 255 255 / 0.17) calc(46% + var(--px, 0) * 30%),
+      transparent calc(62% + var(--px, 0) * 30%)
+    );
+}
+
+.book-title {
+  position: absolute;
+  inset: 0;
+  padding: 14% 12%;
+  font: 800 calc(var(--h) * 0.06) / 1.4 var(--font-display);
+}
+
+.book-inside {
+  background: linear-gradient(90deg, #d9cdb3, #efe6d2);
+  transform: rotateY(180deg);
+  backface-visibility: hidden;
+}
+
+.book-back {
+  background-color: var(--bg-hover);
+  transform: translateZ(calc(var(--half) * -1));
+}
+
+.book-paper,
+.book-leaf {
+  background: linear-gradient(calc(var(--turn) * 90deg), #cfc2a5, var(--paper) 14%);
+}
+
+.book-paper {
+  display: grid;
+  place-items: center;
+  inset: 1.2% 1.5%;
+  padding: 10%;
+  text-align: center;
+  color: #3a2f1e;
+  font: 700 calc(var(--h) * 0.055) / 1.4 var(--font-display);
+  transform: translateZ(calc(var(--half) - 1.5px));
+}
+
+.book-leaf {
+  opacity: 0;
+  inset: 1.2% 1.5%;
+}
+
+.book-spine,
+.book-edge {
+  position: absolute;
+  inset-block: 0;
+  left: calc(50% - var(--half));
+  width: calc(var(--half) * 2);
+}
+
+.book-spine {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: linear-gradient(90deg, rgb(0 0 0 / 0.35), transparent 35% 70%, rgb(0 0 0 / 0.3))
+    var(--border-strong);
+  color: #fff;
+  transform: rotateY(calc(var(--turn) * -90deg)) translateZ(calc(var(--h) / 3));
+}
+
+.book-spine span {
+  writing-mode: vertical-rl;
+  max-height: 88%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 700 calc(var(--half) * 0.85) / 1 var(--font-display);
+}
+
+.book-edge {
+  /* A hair thinner than the boards, or its rim shows through the cover. */
+  left: calc(50% - var(--half) + 2px);
+  width: calc(var(--half) * 2 - 4px);
+  inset-block: 1.2%;
+  background: repeating-linear-gradient(90deg, #efe6d2 0 1px, #cbbd9f 1px 3px);
+  transform: rotateY(calc(var(--turn) * 90deg)) translateZ(calc(var(--h) / 3 - var(--h) * 0.01));
+}
+
+.book-edge[data-case="true"] {
+  inset-block: 0;
+  background: var(--border-strong);
+}
+
+.book-shadow {
+  position: absolute;
+  inset: auto 4% -5%;
+  height: 9%;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.6);
+  filter: blur(18px);
+}
+
+/* Words arrive line by line when the title they describe changes. */
+.reveal > * {
+  animation: reveal 0.55s var(--ease-out) backwards;
+}
+
+.reveal > :nth-child(2) {
+  animation-delay: 50ms;
+}
+
+.reveal > :nth-child(3) {
+  animation-delay: 100ms;
+}
+
+.reveal > :nth-child(n + 4) {
+  animation-delay: 150ms;
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(1.1rem);
+  }
+}
+
+/* Between pages: the old one falls back, the new one comes up, and a cover
+   turns into its volume (both are named "book"). */
+::view-transition-group(book) {
+  animation-duration: 0.5s;
+  animation-timing-function: var(--ease-out);
+}
+
+::view-transition-old(root) {
+  animation: page-out 0.3s ease both;
+}
+
+::view-transition-new(root) {
+  animation: page-in 0.45s var(--ease-out) both;
+}
+
+@keyframes page-out {
+  to {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+}
+
+.hue-slider {
+  appearance: none;
+  height: 0.75rem;
+  border-radius: 1rem;
+  background: linear-gradient(
+    to right,
+    hsl(0 60% 50%),
+    hsl(60 60% 50%),
+    hsl(120 60% 50%),
+    hsl(180 60% 50%),
+    hsl(240 60% 50%),
+    hsl(300 60% 50%),
+    hsl(359 60% 50%)
+  );
+}
+
+[dir="rtl"] .hue-slider {
+  background: linear-gradient(
+    to left,
+    hsl(0 60% 50%),
+    hsl(60 60% 50%),
+    hsl(120 60% 50%),
+    hsl(180 60% 50%),
+    hsl(240 60% 50%),
+    hsl(300 60% 50%),
+    hsl(359 60% 50%)
+  );
+}
+
+/* Calm keeps the depth and drops what moves on its own. */
+[data-motion="calm"] :is(.book-body, .backdrop-wide, .reveal > *) {
+  animation: none;
+}
+
+[data-motion="off"] :is(*, *::before, *::after) {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+  animation-delay: 0ms !important;
+}
+
+[data-motion="off"]::view-transition-group(*),
+[data-motion="off"]::view-transition-old(*),
+[data-motion="off"]::view-transition-new(*) {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
 }

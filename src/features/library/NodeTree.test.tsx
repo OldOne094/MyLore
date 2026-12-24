@@ -87,15 +87,27 @@ function renderTree(contentType = "manga") {
   );
 }
 
-/** Mocks the three IPC commands NodeTree depends on, defaulting the progress
-    writes to success. Ranges report the from/to ids as the affected set. */
+/** Mocks the three IPC commands NodeTree depends on. Writes stick, because the
+    tree is read again after each one. Ranges report the from/to ids as the
+    affected set. */
 function mockTreeApi(options: { rangeIds?: string[] } = {}) {
+  const states = new Map<string, string>();
+  const apply = (nodes: ContentNode[]): ContentNode[] =>
+    nodes.map((node) => ({
+      ...node,
+      state: states.get(node.id) ?? node.state,
+      children: apply(node.children),
+    }));
   vi.mocked(invoke).mockImplementation((cmd: string, args?: InvokeArgs) => {
     const params = (args ?? {}) as Record<string, string>;
-    if (cmd === "media_nodes") return Promise.resolve(VOLUMES);
-    if (cmd === "node_progress_set") return Promise.resolve();
+    if (cmd === "media_nodes") return Promise.resolve(apply(VOLUMES));
+    if (cmd === "node_progress_set") {
+      states.set(params.nodeId, params.nodeState);
+      return Promise.resolve();
+    }
     if (cmd === "node_progress_range") {
       const ids = options.rangeIds ?? [params.fromId, params.toId];
+      ids.forEach((id) => states.set(id, params.nodeState));
       return Promise.resolve(ids);
     }
     return Promise.reject(new Error(`unhandled cmd ${cmd}`));

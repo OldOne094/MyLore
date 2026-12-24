@@ -81,6 +81,11 @@ export const queryKeys = {
     /** Reading recap for one year (MISSION-083). */
     year: (year: number) => ["readingRecap", "year", year] as const,
   },
+  /** Sessions synced from the user's e-reader. */
+  readingLog: {
+    all: () => ["readingLog"] as const,
+    history: (mediaId: string | null) => ["readingLog", "history", mediaId] as const,
+  },
   search: {
     all: () => ["search"] as const,
     local: (query: string, contentType?: string) =>
@@ -114,6 +119,9 @@ export const queryKeys = {
     providers: () => ["settings", "providers"] as const,
     /** Backup preferences (MISSION-086). */
     backupPrefs: () => ["settings", "backupPrefs"] as const,
+    /** Folder watched for e-reader logs, and what its last sync did. */
+    readingLogFolder: () => ["settings", "readingLogFolder"] as const,
+    readingLogReport: () => ["settings", "readingLogReport"] as const,
     /** At-rest encryption posture (MISSION-112). */
     dbSecurity: () => ["settings", "dbSecurity"] as const,
   },

@@ -7,6 +7,7 @@ use tauri::command;
 use tauri::State;
 use tracing::info;
 
+use crate::application::progress_service::{ProgressService, ProgressSummary};
 use crate::application::tracking_service::{TrackingService, TrackingView};
 use crate::error::AppError;
 
@@ -34,6 +35,20 @@ pub async fn tracking_set_status(
     info!(media_id, core_status, "tracking_set_status invoked");
     let service = TrackingService::new(state.inner().clone());
     service.set_status(&media_id, &core_status).await
+}
+
+/// Set "I am at chapter N" for a title without chapter/episode rows and run the
+/// auto-status rule. Resolves with the refreshed progress summary.
+#[command]
+pub async fn tracking_set_position(
+    state: State<'_, SqlitePool>,
+    media_id: String,
+    position: i64,
+) -> Result<ProgressSummary, AppError> {
+    info!(media_id, position, "tracking_set_position invoked");
+    ProgressService::new(state.inner().clone())
+        .set_position(&media_id, position)
+        .await
 }
 
 /// Toggle Normal (autoTrack) vs Manual tracking mode for one media

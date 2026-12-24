@@ -16,6 +16,7 @@ pub mod media;
 pub mod node;
 pub mod reading;
 pub mod reading_group;
+pub mod reading_log;
 pub mod recap;
 pub mod review;
 pub mod tracking;

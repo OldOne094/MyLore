@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -12,6 +13,7 @@ import {
   useToast,
 } from "@/components/ui";
 import { media_get, type MergePreview } from "@/api";
+import { prettyFieldLabel } from "./enrichMeta";
 import { useMergeApply, useMergePlan } from "./merge";
 
 /* MISSION-089 — Merge dialog. Two selected titles in, one survivor out:
@@ -24,6 +26,19 @@ export interface MergeDialogProps {
   open: boolean;
   onClose: () => void;
   onMerged: () => void;
+}
+
+function conflictLabel(field: string, t: TFunction): string {
+  if (field.startsWith("external_id.")) {
+    return `${t("import.fieldExternalId")} (${field.slice("external_id.".length)})`;
+  }
+  return prettyFieldLabel(field === "title" ? "title_main" : field, t);
+}
+
+function conflictValue(field: string, value: string, t: TFunction): string {
+  if (field === "content_type") return t(`contentType.${value}`);
+  if (field === "pub_status") return t(`pubStatus.${value}`);
+  return value;
 }
 
 function useTitle(id: string) {
@@ -156,13 +171,13 @@ export function MergeDialog({ ids, open, onClose, onMerged }: MergeDialogProps) 
                     {preview.conflicts.map((conflict) => (
                       <li key={conflict.field} className="flex flex-wrap items-baseline gap-2">
                         <span className="w-32 shrink-0 truncate text-xs text-text-tertiary">
-                          {conflict.field}
+                          {conflictLabel(conflict.field, t)}
                         </span>
                         <span className="min-w-0 flex-1 truncate text-text-primary">
-                          {conflict.survivor}
+                          {conflictValue(conflict.field, conflict.survivor, t)}
                         </span>
                         <span className="min-w-0 flex-1 truncate text-text-tertiary">
-                          {conflict.duplicate}
+                          {conflictValue(conflict.field, conflict.duplicate, t)}
                         </span>
                       </li>
                     ))}

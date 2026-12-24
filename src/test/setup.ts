@@ -53,7 +53,7 @@ if (!Element.prototype.releasePointerCapture) {
 Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
   configurable: true,
   get(this: HTMLElement) {
-    if (this.getAttribute("role") === "list" && this.getAttribute("aria-label") === "Library") {
+    if (this.dataset.libraryScroll !== undefined) {
       return 800;
     }
     if (this.getAttribute("role") === "list" && this.dataset.importPreview !== undefined) {
@@ -66,6 +66,17 @@ Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
   },
 });
 
+// The library's shelf view windows sideways, by the same container's width.
+Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+  configurable: true,
+  get(this: HTMLElement) {
+    return this.dataset.libraryScroll !== undefined ? 1200 : 0;
+  },
+});
+
 afterEach(() => {
   cleanup();
+  // The library remembers its view and filters between visits.
+  sessionStorage.clear();
+  localStorage.clear();
 });

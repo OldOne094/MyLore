@@ -5,16 +5,18 @@
 //! (`read`/`watched`) always carries a `read_at` timestamp (DOMAIN_MODEL §2.7)
 //! minted here — repositories stay clock-free.
 
+use std::collections::HashSet;
 use std::str::FromStr;
 
 use chrono::Utc;
 use sqlx::SqlitePool;
 
-use crate::application::activity_service::log_progress;
+use crate::application::activity_service::{log_progress, log_tracking};
 use crate::application::node_service::{ContentNode, NodeService};
-use crate::application::tracking_service::TrackingService;
+use crate::application::tracking_service::{domain_to_record, existing_to_domain, TrackingService};
 use crate::domain::enums::{ContentType, NodeProgressState};
 use crate::domain::progress::ProgressTemplate;
+use crate::domain::value_objects::MediaId;
 use crate::error::AppError;
 use crate::infrastructure::repositories::media;
 use crate::infrastructure::repositories::node;
@@ -97,16 +99,99 @@ impl ProgressService {
             (to_index, from_index)
         };
 
+        self.mark_many(media_id, &order[start..=end], state).await
+    }
+
+    /// Mark nodes in one transaction, log the ones that actually changed and
+    /// run the auto-status rule.
+    async fn mark_many(
+        &self,
+        media_id: &str,
+        ids: &[String],
+        state: NodeProgressState,
+    ) -> Result<Vec<String>, AppError> {
+        let already: HashSet<String> = tracking::progress_for_media(&self.pool, media_id)
+            .await?
+            .into_iter()
+            .filter(|row| row.state == state.as_str())
+            .map(|row| row.node_id)
+            .collect();
         let mut rows = Vec::new();
-        for id in &order[start..=end] {
+        for id in ids {
             rows.push(self.progress_row(id, state).await);
         }
         let written = tracking::set_progress_many(&self.pool, &rows).await?;
-        for id in &written {
+        for id in written.iter().filter(|id| !already.contains(*id)) {
             log_progress(&self.pool, media_id, id, state.as_str()).await;
         }
         self.sync_auto_status(media_id).await;
         Ok(written)
+    }
+
+    /// Make sure at least the first `count` units are read. Never moves back,
+    /// so a stale source cannot undo progress made here.
+    pub async fn advance_to(&self, media_id: &str, count: i64) -> Result<(), AppError> {
+        let units = tracking::units_in_order(&self.pool, media_id).await?;
+        if units.is_empty() {
+            let at = tracking::get_tracking(&self.pool, media_id)
+                .await?
+                .and_then(|row| row.current_position)
+                .unwrap_or(0);
+            if count > at {
+                self.set_position(media_id, count).await?;
+            }
+            return Ok(());
+        }
+        let Some(media_row) = media::get(&self.pool, media_id).await? else {
+            return Err(AppError::validation(format!("media not found: {media_id}")));
+        };
+        let state =
+            ProgressTemplate::for_content_type(ContentType::from_str(&media_row.content_type)?)
+                .consuming_state;
+        let ids: Vec<String> = units
+            .into_iter()
+            .take(usize::try_from(count).unwrap_or(0))
+            .filter(|(_, done)| !done)
+            .map(|(id, _)| id)
+            .collect();
+        if !ids.is_empty() {
+            self.mark_many(media_id, &ids, state).await?;
+        }
+        Ok(())
+    }
+
+    /// Set "I am at chapter N" for a title that has no chapter/episode rows.
+    /// Titles with rows are marked row by row instead. Resolves with the
+    /// refreshed summary.
+    pub async fn set_position(
+        &self,
+        media_id: &str,
+        position: i64,
+    ) -> Result<ProgressSummary, AppError> {
+        let position = u32::try_from(position)
+            .map_err(|_| AppError::validation("position must be zero or more"))?;
+        if media::get(&self.pool, media_id).await?.is_none() {
+            return Err(AppError::validation(format!("media not found: {media_id}")));
+        }
+        if tracking::count_units(&self.pool, media_id).await? > 0 {
+            return Err(AppError::validation(
+                "this title has chapters; mark them instead",
+            ));
+        }
+        let id = MediaId::new(media_id)?;
+        let now = Utc::now().to_rfc3339();
+        let existing = tracking::get_tracking(&self.pool, media_id).await?;
+        let mut row = existing_to_domain(existing, &id, &now)?;
+        let advanced = position > row.current_position.unwrap_or(0);
+        row.current_position = Some(position);
+        row.updated_at = now;
+        tracking::upsert_tracking(&self.pool, &domain_to_record(&row)).await?;
+        if advanced {
+            let meta = serde_json::json!({ "position": position });
+            log_tracking(&self.pool, media_id, None, "progress", &meta).await;
+        }
+        self.sync_auto_status(media_id).await;
+        self.summary_for(media_id).await
     }
 
     /// Run the auto-status rule after a progress write. The write itself has
@@ -133,7 +218,21 @@ impl ProgressService {
         let content_type = ContentType::from_str(&media_row.content_type)?;
         let template = ProgressTemplate::for_content_type(content_type);
         let Some(unit) = tracking::next_unread_unit(&self.pool, media_id).await? else {
-            return Ok(None);
+            if tracking::count_units(&self.pool, media_id).await? > 0
+                || !content_type.has_serial_units()
+            {
+                return Ok(None);
+            }
+            // No chapter rows: advance the plain counter instead.
+            let before = self.summary_for(media_id).await?;
+            if before.total > 0 && before.next_label.is_none() {
+                return Ok(None);
+            }
+            let summary = self.set_position(media_id, before.completed + 1).await?;
+            return Ok(Some(NodeProgressNextView {
+                media_id: media_id.to_string(),
+                summary,
+            }));
         };
 
         let now = Utc::now().to_rfc3339();
@@ -220,13 +319,10 @@ pub(crate) fn summary_dto(row: &MediaProgressSummary) -> ProgressSummary {
         percent,
         completed: row.completed_weight,
         total: row.total_weight,
-        next_label: row.next_node_id.as_ref().map(|_| {
-            unit_label(
-                row.next_kind.as_deref().unwrap_or("node"),
-                row.next_number.as_deref(),
-                row.next_position,
-            )
-        }),
+        next_label: row
+            .next_kind
+            .as_deref()
+            .map(|kind| unit_label(kind, row.next_number.as_deref(), row.next_position)),
         next_node_id: row.next_node_id.clone(),
     }
 }
@@ -590,6 +686,7 @@ mod tests {
         seed_episode(&pool, "e2", &media_id, "2").await;
         let service = ProgressService::new(pool.clone());
 
+        seed_episode(&pool, "e3", &media_id, "3").await;
         service
             .set_node_progress("e1", "skipped")
             .await
@@ -601,8 +698,8 @@ mod tests {
             .expect("has next");
         assert_eq!(
             next.summary.next_label.as_deref(),
-            Some("E2"),
-            "skipped e1 is still the next unit"
+            Some("E3"),
+            "skipped e1 is passed over: e2 was marked"
         );
 
         let err = service
@@ -610,6 +707,132 @@ mod tests {
             .await
             .expect_err("unknown media");
         assert!(matches!(err, AppError::Validation(_)));
+        pool.close().await;
+        cleanup_files(&path);
+    }
+
+    /// Episode numbers restart in every season, and specials come last.
+    #[tokio::test]
+    async fn next_unit_finishes_a_season_before_starting_the_next() {
+        let (pool, path) = migrated_pool("progress_service_seasons.db").await;
+        let media_id = seed_anime(&pool).await;
+        for (season, position) in [("s0", 0), ("s1", 1), ("s2", 2)] {
+            node::create(
+                &pool,
+                &sample_node(season, &media_id, None, "season", position),
+            )
+            .await
+            .expect("season");
+            for ep in 1..=2 {
+                let id = format!("{season}e{ep}");
+                node::create(
+                    &pool,
+                    &sample_node(&id, &media_id, Some(season), "episode", ep),
+                )
+                .await
+                .expect("episode");
+            }
+        }
+        let service = ProgressService::new(pool.clone());
+
+        let mut order = Vec::new();
+        while let Some(id) = service.summary_for(&media_id).await.unwrap().next_node_id {
+            order.push(id);
+            service.mark_next_unit(&media_id).await.unwrap().unwrap();
+        }
+        assert_eq!(order, ["s1e1", "s1e2", "s2e1", "s2e2", "s0e1", "s0e2"]);
+
+        pool.close().await;
+        cleanup_files(&path);
+    }
+
+    #[tokio::test]
+    async fn re_marking_keeps_the_first_read_date_note_and_rating() {
+        let (pool, path) = migrated_pool("progress_service_remark.db").await;
+        seed_media(&pool, "m-1").await;
+        seed_tree(&pool).await;
+        tracking::set_progress(
+            &pool,
+            &NodeProgress {
+                node_id: "c1".into(),
+                state: "read".into(),
+                read_at: Some("2020-01-01".into()),
+                note: Some("great".into()),
+                rating: Some(9),
+                updated_at: "2020-01-01".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+        ProgressService::new(pool.clone())
+            .set_range_progress("m-1", "c1", "c2", "read")
+            .await
+            .unwrap();
+
+        let c1 = tracking::get_progress(&pool, "c1").await.unwrap().unwrap();
+        assert_eq!(c1.read_at.as_deref(), Some("2020-01-01"));
+        assert_eq!((c1.note.as_deref(), c1.rating), (Some("great"), Some(9)));
+        let logged = activity::list_for_media(&pool, "m-1", 20).await.unwrap();
+        assert_eq!(
+            logged
+                .iter()
+                .filter(|e| e.node_id.as_deref() == Some("c1"))
+                .count(),
+            0,
+            "nothing new was read in c1"
+        );
+
+        pool.close().await;
+        cleanup_files(&path);
+    }
+
+    /// A novel added by hand has a chapter count but no chapter rows.
+    #[tokio::test]
+    async fn titles_without_chapter_rows_count_by_position() {
+        let (pool, path) = migrated_pool("progress_service_position.db").await;
+        seed_media_row(&pool, "m-1", "novel").await;
+        let service = ProgressService::new(pool.clone());
+        let status = || async {
+            tracking::get_tracking(&pool, "m-1")
+                .await
+                .unwrap()
+                .unwrap()
+                .core_status
+        };
+
+        // Unknown length: counts up without a percentage.
+        let first = service
+            .mark_next_unit("m-1")
+            .await
+            .unwrap()
+            .unwrap()
+            .summary;
+        assert_eq!((first.completed, first.percent), (1, None));
+        assert_eq!(first.next_label.as_deref(), Some("Ch2"));
+        assert_eq!(status().await, "in_progress");
+
+        sqlx::query("UPDATE media SET ch_count = 4, pub_status = 'completed'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let near = service.set_position("m-1", 3).await.unwrap();
+        assert_eq!((near.total, near.percent), (4, Some(75)));
+
+        let done = service
+            .mark_next_unit("m-1")
+            .await
+            .unwrap()
+            .unwrap()
+            .summary;
+        assert_eq!((done.percent, done.next_label), (Some(100), None));
+        assert_eq!(status().await, "completed");
+        assert!(service.mark_next_unit("m-1").await.unwrap().is_none());
+
+        // Correcting a mistake moves it back.
+        service.set_position("m-1", 2).await.unwrap();
+        assert_eq!(status().await, "in_progress");
+
         pool.close().await;
         cleanup_files(&path);
     }

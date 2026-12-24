@@ -7,6 +7,7 @@ import { ThemeProvider } from "@/themes/ThemeProvider";
 import { ToastProvider } from "@/components/ui";
 import { PreferencesProvider } from "@/preferences/PreferencesProvider";
 import { getPreferencesRepository, parsePreferences } from "@/preferences/repository";
+import { DEFAULT_LOOK, parseLook } from "@/preferences/look";
 import { DEFAULT_PREFERENCES, type Preferences } from "@/preferences/types";
 import { appRoutes } from "@/routes";
 import "@/i18n";
@@ -58,6 +59,7 @@ describe("preferences repository", () => {
       language: "ar",
       density: "compact",
       accent: "ocean",
+      look: DEFAULT_LOOK,
     };
     await repo.save(input);
     await expect(repo.load()).resolves.toEqual(input);
@@ -79,24 +81,28 @@ describe("preferences repository", () => {
       language: "en",
       density: "comfortable",
       accent: "classic",
+      look: DEFAULT_LOOK,
     });
     expect(parsePreferences({ theme: "dark", language: "fr" })).toEqual({
       theme: "dark",
       language: "en",
       density: "comfortable",
       accent: "classic",
+      look: DEFAULT_LOOK,
     });
     expect(parsePreferences({ density: "tiny" })).toEqual({
       theme: "system",
       language: "en",
       density: "comfortable",
       accent: "classic",
+      look: DEFAULT_LOOK,
     });
     expect(parsePreferences({ density: "compact" })).toEqual({
       theme: "system",
       language: "en",
       density: "compact",
       accent: "classic",
+      look: DEFAULT_LOOK,
     });
   });
 });
@@ -174,7 +180,13 @@ describe("settings page", () => {
   it("applies persisted preferences on mount", async () => {
     localStorage.setItem(
       PREFERENCES_KEY,
-      JSON.stringify({ theme: "dark", language: "ar", density: "compact", accent: "ocean" }),
+      JSON.stringify({
+        theme: "dark",
+        language: "ar",
+        density: "compact",
+        accent: "ocean",
+        look: DEFAULT_LOOK,
+      }),
     );
     renderSettings();
     await waitFor(() => {
@@ -186,10 +198,10 @@ describe("settings page", () => {
   });
 });
 
-/* MISSION-158 — the TopBar and LanguageSwitcher used to apply their change to
+/* MISSION-158 — the theme and language switchers used to apply their change to
    the boot cache only (theme via `useTheme`, language via i18n's `setLanguage`),
    while startup loads the preferences store and overrides the cache. A choice
-   made from the bar was therefore reverted on the next launch. These tests pin
+   made there was therefore reverted on the next launch. These tests pin
    the read/write round trip rather than the value on screen: the payload the
    repository writes (`mylore.preferences`, the same key `settings.json` holds)
    must carry every change, and it alone must be enough to restore a session. */
@@ -197,16 +209,13 @@ describe("preferences survive a restart (MISSION-158)", () => {
   const persisted = (): Record<string, unknown> =>
     JSON.parse(localStorage.getItem(PREFERENCES_KEY) ?? "{}");
 
-  /** The shell's own switchers — the Settings page has groups of the same name. */
-  function topBarGroup(name: string) {
-    return within(screen.getByRole("banner")).getByRole("group", { name });
-  }
+  const group = (name: string) => screen.getByRole("group", { name });
 
-  it("persists a theme picked in the top bar, not only the boot cache", async () => {
+  it("persists a picked theme, not only the boot cache", async () => {
     const user = userEvent.setup();
     renderSettings();
 
-    await user.click(within(topBarGroup("Theme")).getByRole("button", { name: "Dark" }));
+    await user.click(within(group("Theme")).getByRole("button", { name: "Dark" }));
 
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(localStorage.getItem("mylore.theme")).toBe("dark");
@@ -215,12 +224,12 @@ describe("preferences survive a restart (MISSION-158)", () => {
     });
   });
 
-  it("keeps an earlier top-bar choice when a later one is made", async () => {
+  it("keeps an earlier choice when a later one is made", async () => {
     const user = userEvent.setup();
     renderSettings();
 
-    await user.click(within(topBarGroup("Theme")).getByRole("button", { name: "Dark" }));
-    await user.click(within(topBarGroup("Language")).getByRole("button", { name: "ع" }));
+    await user.click(within(group("Theme")).getByRole("button", { name: "Dark" }));
+    await user.click(within(group("Language")).getByRole("button", { name: "ع" }));
 
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     await waitFor(() => {
@@ -228,12 +237,12 @@ describe("preferences survive a restart (MISSION-158)", () => {
     });
   });
 
-  it("restores top-bar choices from the stored payload alone", async () => {
+  it("restores choices from the stored payload alone", async () => {
     const user = userEvent.setup();
     const firstLaunch = renderSettings();
 
-    await user.click(within(topBarGroup("Theme")).getByRole("button", { name: "Dark" }));
-    await user.click(within(topBarGroup("Language")).getByRole("button", { name: "ع" }));
+    await user.click(within(group("Theme")).getByRole("button", { name: "Dark" }));
+    await user.click(within(group("Language")).getByRole("button", { name: "ع" }));
     await waitFor(() => {
       expect(persisted()).toMatchObject({ theme: "dark", language: "ar" });
     });
@@ -251,5 +260,14 @@ describe("preferences survive a restart (MISSION-158)", () => {
       expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
       expect(document.documentElement.getAttribute("dir")).toBe("rtl");
     });
+  });
+});
+
+describe("the stored look", () => {
+  it("keeps what is valid and falls back for the rest", () => {
+    expect(parseLook(undefined)).toEqual(DEFAULT_LOOK);
+    expect(
+      parseLook({ motion: "spin", depth: 900, art: "x", hue: 40, hiddenShelves: ["added", "?"] }),
+    ).toEqual({ ...DEFAULT_LOOK, depth: 150, hue: 40, hiddenShelves: ["added"] });
   });
 });

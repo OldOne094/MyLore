@@ -7,6 +7,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { dateLocale } from "@/lib/format";
 import { ChartBoundary } from "./ChartBoundary";
 import { cssVar, useChartTheme } from "./chartTheme";
 
@@ -21,7 +22,7 @@ export interface MonthlySeries {
 }
 
 function monthLabels(): string[] {
-  const formatter = new Intl.DateTimeFormat(undefined, { month: "short" });
+  const formatter = new Intl.DateTimeFormat(dateLocale(), { month: "short" });
   return Array.from({ length: 12 }, (_, i) => formatter.format(new Date(2024, i, 1)));
 }
 

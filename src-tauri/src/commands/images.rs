@@ -7,7 +7,7 @@ use tauri::command;
 use tauri::State;
 use tracing::info;
 
-use crate::application::image_service::{AssetView, ImageService};
+use crate::application::image_service::{ArtSlot, AssetView, ImageService};
 use crate::error::AppError;
 
 /// Resolve one asset to a cached view, downloading when the cache policy says
@@ -44,5 +44,16 @@ pub async fn media_set_cover(
     url: Option<String>,
 ) -> Result<Option<AssetView>, AppError> {
     info!(id, "media_set_cover invoked");
-    service.set_cover(&id, url.as_deref()).await
+    service.set_art(&id, ArtSlot::Cover, url.as_deref()).await
+}
+
+/// Replace or clear a media's wide background picture.
+#[command]
+pub async fn media_set_banner(
+    service: State<'_, Arc<ImageService>>,
+    id: String,
+    url: Option<String>,
+) -> Result<Option<AssetView>, AppError> {
+    info!(id, "media_set_banner invoked");
+    service.set_art(&id, ArtSlot::Banner, url.as_deref()).await
 }

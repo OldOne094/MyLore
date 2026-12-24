@@ -1,6 +1,7 @@
 import { Store } from "@tauri-apps/plugin-store";
 import { isAppLanguage } from "@/i18n";
 import { isThemePreference } from "@/themes/theme";
+import { parseLook } from "./look";
 import { DEFAULT_PREFERENCES, isAccentChoice, isUiDensity, type Preferences } from "./types";
 
 /* MISSION-034 — Preference persistence. Runtime backend: tauri-plugin-store
@@ -30,6 +31,7 @@ export function parsePreferences(value: unknown): Preferences | null {
     language: isAppLanguage(record.language) ? record.language : DEFAULT_PREFERENCES.language,
     density: isUiDensity(record.density) ? record.density : DEFAULT_PREFERENCES.density,
     accent: isAccentChoice(record.accent) ? record.accent : DEFAULT_PREFERENCES.accent,
+    look: parseLook(record.look),
   };
 }
 

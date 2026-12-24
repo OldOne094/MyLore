@@ -46,6 +46,7 @@ function summary(overrides: Partial<DashboardSummary> = {}): DashboardSummary {
 function wrap(response: unknown) {
   vi.mocked(invoke).mockImplementation((cmd: string) => {
     if (cmd === "dashboard_summary") return Promise.resolve(response);
+    if (cmd === "media_get") return Promise.resolve(null);
     return Promise.resolve([]);
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -55,7 +56,6 @@ function wrap(response: unknown) {
         <MemoryRouter initialEntries={["/dashboard"]}>
           <Routes>
             <Route path="/dashboard" element={<DashboardPage />} />
-            <Route path="/search" element={<div>SEARCH_PAGE</div>} />
             <Route path="*" element={<div>FALLBACK</div>} />
           </Routes>
         </MemoryRouter>
@@ -86,11 +86,11 @@ describe("DashboardPage", () => {
     expect(screen.getByRole("link", { name: "Manga Three" })).toBeInTheDocument();
   });
 
-  it("shows a calm empty state per widget when the library is empty", async () => {
+  it("invites adding or importing when the library is empty", async () => {
     wrap(summary({ continue_watching: [], recently_completed: [], recently_added: [] }));
-    expect(await screen.findByText("Nothing in progress right now.")).toBeInTheDocument();
-    expect(screen.getByText("Nothing completed yet.")).toBeInTheDocument();
-    expect(screen.getByText("Nothing added yet.")).toBeInTheDocument();
+    expect(await screen.findByText(i18n.t("dashboard.emptyTitle"))).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add title" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Import" })).toBeInTheDocument();
   });
 
   it("opens the add-title dialog from Quick actions", async () => {
@@ -110,11 +110,15 @@ describe("DashboardPage", () => {
     );
   });
 
-  it("navigates to search from Quick actions", async () => {
+  it("puts the focused title on stage and logs its next unit from there", async () => {
     const user = userEvent.setup();
     wrap(summary());
-    await user.click(await screen.findByRole("button", { name: "Search" }));
-    expect(await screen.findByText("SEARCH_PAGE")).toBeInTheDocument();
+    await screen.findByRole("heading", { name: "Book One" });
+    await user.click(screen.getByRole("button", { name: /E3/ }));
+    expect(invoke).toHaveBeenCalledWith("node_progress_next", { mediaId: "m-1" });
+
+    screen.getByRole("link", { name: "Anime Two" }).focus();
+    expect(await screen.findByRole("heading", { name: "Anime Two" })).toBeInTheDocument();
   });
 
   it("surfaces an error with retry when the summary fails", async () => {
@@ -123,6 +127,6 @@ describe("DashboardPage", () => {
     wrap(summary());
     expect(await screen.findByText("Couldn't load your dashboard")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Book One")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Book One" })).toBeInTheDocument();
   });
 });

@@ -191,7 +191,7 @@ the index and the suggested reading order:
 Frontend suites mock the Tauri IPC layer (`@tauri-apps/api/core` +
 `@tauri-apps/api/event`) globally via `src/test/setup.ts`; backend suites use
 wiremock fixtures under `src-tauri/tests/fixtures/`. Live-network probes live
-in `src-tauri/tests/live_network.rs` and are marked `#[ignore]`.
+in `src-tauri/tests/it/live_network.rs` and are marked `#[ignore]`.
 
 ---
 

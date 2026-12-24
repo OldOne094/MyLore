@@ -11,14 +11,15 @@
 //! back through an intercepted navigation (`on_navigation`, cancelled before
 //! any network touch), chunked because NU pages reach hundreds of KB.
 //!
-//! The visible mini window is required: WebView2 never ran scripts for a
-//! never-shown window. It hides itself after the first successful fetch and
-//! re-shows if a challenge is detected later (manual Turnstile fallback).
+//! The window opens on the first NovelUpdates request, is hidden straight away
+//! (WebView2 never runs scripts for a never-shown window) and is shown again
+//! only when a challenge needs the user (manual Turnstile fallback).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
+use tauri::Manager as _;
 use tokio::sync::oneshot;
 
 /// The hidden-ish window's label (also its capability scope).
@@ -53,6 +54,24 @@ impl BridgeState {
         rx
     }
 
+    /// Drop a request nobody is waiting for any more, with its partial chunks.
+    fn forget(&self, id: &str) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(id);
+        assembly()
+            .parts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(id);
+        assembly()
+            .totals
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(id);
+    }
+
     fn resolve(self: &Arc<Self>, id: &str, result: PendingResult) {
         if let Some(tx) = self
             .pending
@@ -66,45 +85,65 @@ impl BridgeState {
 }
 
 /// A Cloudflare challenge was detected in a response: bring the harvester
-/// window back on-screen (centered enough to notice) and reload so the
-/// interactive challenge can be solved; the next successful fetch hides it
-/// again.
+/// window on-screen and reload so the interactive challenge can be solved; the
+/// next successful fetch hides it again.
 pub fn on_challenge() {
-    if let Some(window) = WINDOW.get() {
+    if let Some(window) = current_window() {
         let _ = window.show();
         let _ = window.set_focus();
-        // Pull it back from the offscreen parking position.
-        let _ = window.set_position(tauri::PhysicalPosition::new(120, 120));
         let _ = window.eval("location.reload();");
     }
 }
 
-static GLOBAL: std::sync::OnceLock<Arc<BridgeState>> = std::sync::OnceLock::new();
-static WINDOW: std::sync::OnceLock<tauri::WebviewWindow> = std::sync::OnceLock::new();
+static GLOBAL: std::sync::OnceLock<(Arc<BridgeState>, tauri::AppHandle)> =
+    std::sync::OnceLock::new();
 
-/// Install the process-wide bridge state (once, from app setup).
-pub fn init_global(state: Arc<BridgeState>) -> bool {
-    GLOBAL.set(state).is_ok()
+/// Install the process-wide bridge state (once, from app setup). No window is
+/// opened and no site is contacted until the first NovelUpdates request.
+pub fn init_global(state: Arc<BridgeState>, app: tauri::AppHandle) -> bool {
+    GLOBAL.set((state, app)).is_ok()
 }
 
-fn global() -> Option<&'static Arc<BridgeState>> {
-    GLOBAL.get()
+/// Looked up by label every time: the user may have closed the window.
+fn current_window() -> Option<tauri::WebviewWindow> {
+    GLOBAL.get()?.1.get_webview_window(WINDOW_LABEL)
 }
 
-/// Register the harvester window for visibility toggling.
-pub fn attach_window(window: &tauri::WebviewWindow) {
-    let _ = WINDOW.set(window.clone());
-}
-
-fn sync_visibility(page_proven_working: bool) {
-    if let Some(window) = WINDOW.get() {
-        if page_proven_working {
-            let _ = window.hide();
-        } else {
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
+/// The harvester window, opened on first use and returned once its first page
+/// has loaded (a same-origin fetch needs the page to be on the site).
+async fn ensure_window(
+    state: &Arc<BridgeState>,
+    app: &tauri::AppHandle,
+) -> Result<tauri::WebviewWindow, crate::error::AppError> {
+    static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _opening = OPENING.lock().await;
+    if let Some(window) = current_window() {
+        return Ok(window);
     }
+    let failed = |e: String| crate::error::AppError::internal(format!("NovelUpdates window: {e}"));
+    let target = TARGET_URL.parse().map_err(|_| failed("bad url".into()))?;
+    let loaded = Arc::new(tokio::sync::Notify::new());
+    let (nav_state, on_loaded) = (state.clone(), loaded.clone());
+    // The window must be SHOWN at creation or WebView2 never starts the page;
+    // hiding it right after keeps its scripts and fetches running.
+    let window =
+        tauri::WebviewWindowBuilder::new(app, WINDOW_LABEL, tauri::WebviewUrl::External(target))
+            .inner_size(340.0, 220.0)
+            .skip_taskbar(true)
+            .focused(false)
+            .on_navigation(move |url| handle_report_navigation(&nav_state, url))
+            .on_page_load(move |_, payload| {
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                    on_loaded.notify_one();
+                }
+            })
+            .title("MyLore · NovelUpdates link")
+            .build()
+            .map_err(|e| failed(e.to_string()))?;
+    let _ = window.hide();
+    // A slow page is not fatal here: the request itself reports its own timeout.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(20), loaded.notified()).await;
+    Ok(window)
 }
 
 /// One-shot bootstrap + call: defines the worker on `window` when missing,
@@ -164,13 +203,10 @@ pub async fn fetch(
     url: &str,
     form: Option<&[(&str, &str)]>,
 ) -> Result<(u16, String), crate::error::AppError> {
-    let state = global()
+    let (state, app) = GLOBAL
+        .get()
         .ok_or_else(|| crate::error::AppError::internal("NovelUpdates bridge not initialised"))?;
-    let Some(window) = WINDOW.get() else {
-        return Err(crate::error::AppError::internal(
-            "NovelUpdates bridge window missing",
-        ));
-    };
+    let window = ensure_window(state, app).await?;
 
     let id = uuid::Uuid::new_v4().to_string();
     let rx = state.register(id.clone());
@@ -188,21 +224,25 @@ pub async fn fetch(
     let opts = serde_json::json!({ "method": method, "body": body }).to_string();
 
     let js = call_worker_js(&id, url, &opts);
-    window
-        .eval(&js)
-        .map_err(|e| crate::error::AppError::internal(e.to_string()))?;
+    if let Err(error) = window.eval(&js) {
+        state.forget(&id);
+        return Err(crate::error::AppError::internal(error.to_string()));
+    }
 
     match tokio::time::timeout(std::time::Duration::from_secs(45), rx).await {
         Ok(Ok(result)) => {
-            sync_visibility(true);
+            let _ = window.hide();
             result.map_err(crate::error::AppError::internal)
         }
         Ok(Err(_)) => Err(crate::error::AppError::internal(
             "NovelUpdates bridge dropped the response channel",
         )),
-        Err(_) => Err(crate::error::AppError::internal(
-            "NovelUpdates bridge timed out (45s)",
-        )),
+        Err(_) => {
+            state.forget(&id);
+            Err(crate::error::AppError::internal(
+                "NovelUpdates bridge timed out (45s)",
+            ))
+        }
     }
 }
 

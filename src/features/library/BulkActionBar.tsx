@@ -80,7 +80,8 @@ export function BulkActionBar({
   const bulkDelete = useBulkDelete();
   const addToCollection = useBulkAddToCollection();
   const restoreTrash = useRestoreTrashItem();
-  const collections = useCollectionListQuery();
+  // A smart collection computes its members, so nothing can be added to it.
+  const collections = useCollectionListQuery().data?.filter((c) => !c.is_smart) ?? [];
 
   const busy =
     setStatus.isPending || addTag.isPending || bulkDelete.isPending || addToCollection.isPending;
@@ -136,7 +137,7 @@ export function BulkActionBar({
   };
 
   const handleAddToList = (collectionId: string) => {
-    const name = collections.data?.find((c) => c.id === collectionId)?.name ?? "";
+    const name = collections.find((c) => c.id === collectionId)?.name ?? "";
     addToCollection.mutate(
       { collectionId: collectionId, ids, filter: opFilter },
       {
@@ -182,7 +183,7 @@ export function BulkActionBar({
     <div
       role="toolbar"
       aria-label={t("library.select")}
-      className="flex shrink-0 items-center gap-2 border-t border-border-subtle bg-bg-surface px-5 py-3"
+      className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border-subtle bg-bg-surface px-5 py-3"
     >
       <span className="text-sm tabular-nums text-text-secondary">
         {t("library.selectionCount", { count: ids.length })}
@@ -208,8 +209,10 @@ export function BulkActionBar({
                 disabled={busy}
                 onClick={() => setScope(value)}
                 className={cn(
-                  "rounded-full border-none bg-transparent px-2.5 py-1 text-sm text-text-secondary transition-colors duration-150 ease-out hover:bg-bg-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50",
-                  active && "bg-accent text-bg-surface hover:bg-accent",
+                  "rounded-full border-none px-2.5 py-1 text-sm transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50",
+                  active
+                    ? "bg-accent text-bg-surface hover:bg-accent"
+                    : "text-text-secondary hover:bg-bg-hover hover:text-text-primary",
                 )}
               >
                 {label}
@@ -219,7 +222,7 @@ export function BulkActionBar({
         </div>
       )}
 
-      <div className="ms-auto flex items-center gap-2">
+      <div className="ms-auto flex flex-wrap items-center gap-2">
         <Popover>
           <PopoverTrigger asChild>
             <Button
@@ -307,9 +310,9 @@ export function BulkActionBar({
             </Button>
           </PopoverTrigger>
           <PopoverContent className="w-auto">
-            {collections.data && collections.data.length > 0 ? (
+            {collections.length > 0 ? (
               <div className="flex w-52 flex-col gap-1">
-                {collections.data.map((collection) => (
+                {collections.map((collection) => (
                   <PopoverClose key={collection.id} asChild>
                     <button
                       type="button"

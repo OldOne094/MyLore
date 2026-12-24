@@ -30,7 +30,7 @@ import { PrivacyNotice } from "@/features/groups/PrivacyNotice";
 
 function GroupsSkeleton() {
   return (
-    <div role="status" aria-label="Loading groups" className="px-6 py-5">
+    <div role="status" aria-busy="true" className="px-gutter py-5">
       {Array.from({ length: 3 }, (_, index) => (
         <div key={index} className="mb-2 flex items-center gap-3 rounded-md px-3 py-2">
           <Skeleton className="h-4 w-40" />
@@ -127,9 +127,8 @@ export function GroupsPage() {
   };
 
   return (
-    <section aria-label={t("groupsPage.title")} className="px-6 py-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-lg font-semibold text-text-primary">{t("groupsPage.title")}</h1>
+    <section aria-label={t("groupsPage.title")} className="px-gutter py-5">
+      <div className="flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-2">
           <Button
             variant="secondary"
@@ -153,7 +152,7 @@ export function GroupsPage() {
       </div>
 
       {groupsQuery.isLoading ? (
-        <div role="status" aria-label="Loading groups" className="mt-4">
+        <div role="status" aria-busy="true" className="mt-4">
           {Array.from({ length: 3 }, (_, index) => (
             <div key={index} className="mb-2 flex items-center gap-3 px-3 py-2">
               <Skeleton className="h-4 w-40" />
@@ -194,7 +193,11 @@ export function GroupsPage() {
                     {t("groupsPage.memberCount", { count: group.members.length })}
                   </span>
                 </span>
-                <ChevronRight size={16} aria-hidden className="shrink-0 text-text-tertiary" />
+                <ChevronRight
+                  size={16}
+                  aria-hidden
+                  className="shrink-0 text-text-tertiary rtl:rotate-180"
+                />
               </Link>
             </li>
           ))}
@@ -202,7 +205,7 @@ export function GroupsPage() {
       )}
 
       <Dialog open={creating} onOpenChange={setCreating}>
-        <DialogContent>
+        <DialogContent closeLabel={t("a11y.close")}>
           <DialogTitle>{t("groupsPage.newGroup")}</DialogTitle>
           <form
             className="mt-4 flex flex-col gap-4"
@@ -233,7 +236,7 @@ export function GroupsPage() {
       </Dialog>
 
       <Dialog open={joining} onOpenChange={setJoining}>
-        <DialogContent>
+        <DialogContent closeLabel={t("a11y.close")}>
           <DialogTitle>{t("groupsPage.joinTitle")}</DialogTitle>
           <form
             className="mt-4 flex flex-col gap-4"

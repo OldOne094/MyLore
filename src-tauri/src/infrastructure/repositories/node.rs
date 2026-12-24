@@ -36,7 +36,21 @@ const NODE_COLUMNS: &str = "id, media_id, parent_id, kind, position, number, tit
 pub async fn create(pool: &SqlitePool, node: &NodeRecord) -> Result<(), AppError> {
     validate_parent_belongs_to_media(pool, &node.media_id, node.parent_id.as_deref()).await?;
     ensure_acyclic(pool, &node.id, node.parent_id.as_deref()).await?;
+    insert(pool, node).await
+}
 
+/// Insert a node from a saved undo image, whose tree was already valid.
+pub async fn insert_in_tx<'e>(
+    tx: &mut sqlx::Transaction<'e, sqlx::Sqlite>,
+    node: &NodeRecord,
+) -> Result<(), AppError> {
+    insert(&mut **tx, node).await
+}
+
+async fn insert<'c>(
+    executor: impl sqlx::Executor<'c, Database = sqlx::Sqlite>,
+    node: &NodeRecord,
+) -> Result<(), AppError> {
     sqlx::query(&format!(
         "INSERT INTO content_node ({NODE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ))
@@ -54,7 +68,7 @@ pub async fn create(pool: &SqlitePool, node: &NodeRecord) -> Result<(), AppError
     .bind(&node.external_id)
     .bind(node.is_special)
     .bind(&node.created_at)
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(())
 }

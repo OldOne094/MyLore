@@ -20,12 +20,15 @@ export function CopyButton({ value, label }: CopyButtonProps) {
       size="sm"
       variant="secondary"
       onClick={() => {
-        void navigator.clipboard?.writeText(value).catch(() => undefined);
-        setCopied(true);
+        // The window may refuse the clipboard: only claim what happened.
+        navigator.clipboard?.writeText(value).then(
+          () => setCopied(true),
+          () => setCopied(false),
+        );
       }}
     >
       {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
-      {label ?? (copied ? t("groupsPage.copied") : t("groupsPage.copy"))}
+      {copied ? t("groupsPage.copied") : (label ?? t("groupsPage.copy"))}
     </Button>
   );
 }

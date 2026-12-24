@@ -3,21 +3,17 @@
    No React context dependency — safe for any rendering environment. */
 
 export function useChartTheme() {
-  const isDark =
-    typeof document !== "undefined" &&
-    document.documentElement.getAttribute("data-theme") === "dark";
-
   return {
-    grid: isDark ? "#3a3a44" : "#e5e4e0",
+    grid: "var(--border-subtle)",
     tick: {
-      fill: isDark ? "#a8a7a0" : "#57564f",
+      fill: "var(--text-secondary)",
       fontSize: 11,
     },
     tooltip: {
-      backgroundColor: isDark ? "#24242a" : "#ffffff",
-      border: `1px solid ${isDark ? "#3a3a44" : "#e5e4e0"}`,
+      backgroundColor: "var(--bg-raised)",
+      border: "1px solid var(--border-subtle)",
       borderRadius: 8,
-      color: isDark ? "#f2f1ef" : "#1c1b1a",
+      color: "var(--text-primary)",
       fontSize: 12,
     },
     accent: "var(--accent)",

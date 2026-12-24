@@ -3,6 +3,7 @@ import { BarChart3, Download, RefreshCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, EmptyState, Skeleton, useToast } from "@/components/ui";
 import { ReadingSection } from "@/features/reading/ReadingSection";
+import { ReadingLogStats } from "@/features/reading-log/ReadingHistory";
 import { DistributionChart } from "./DistributionChart";
 import { DonutChart } from "./DonutChart";
 import { exportStatsCard } from "./ShareableStatsCard";
@@ -39,7 +40,7 @@ function formatHours(hours: number): string {
 function StatsSkeleton() {
   const { t } = useTranslation();
   return (
-    <section aria-label={t("nav.stats")} role="status" className="px-6 py-5">
+    <section aria-label={t("nav.stats")} role="status" className="px-gutter py-5">
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {Array.from({ length: 7 }, (_, index) => (
           <div key={index} className="rounded-md bg-bg-surface p-4">
@@ -137,7 +138,7 @@ export function StatsPage() {
   const avgRating = stats.avg_rating === null ? "—" : stats.avg_rating.toFixed(1);
 
   return (
-    <section aria-label={t("nav.stats")} className="px-6 py-5">
+    <section aria-label={t("nav.stats")} className="px-gutter py-5">
       <div className="mb-4 flex items-center justify-end">
         <Button
           variant="secondary"
@@ -201,6 +202,7 @@ export function StatsPage() {
           format={(key) => key}
         />
       </div>
+      <ReadingLogStats />
       <ReadingSection />
     </section>
   );

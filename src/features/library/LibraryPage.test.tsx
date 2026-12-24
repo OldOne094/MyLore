@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -86,6 +86,9 @@ function libraryCards() {
   return screen.getAllByRole("link", { name: /^Steins;Gate$|^Sword of the Dawn$|^Title \d+$/ });
 }
 
+// These are about the wall of cards; the shelf has a test of its own.
+beforeEach(() => localStorage.setItem("mylore.library.view", '"grid"'));
+
 afterEach(async () => {
   vi.mocked(invoke).mockReset();
   await i18n.changeLanguage("en");
@@ -130,7 +133,9 @@ describe("LibraryPage", () => {
         command === "media_facets" ? Promise.resolve(FACETS) : Promise.reject("boom"),
       )
       .mockImplementation((command: string) =>
-        command === "media_facets" ? Promise.resolve(FACETS) : Promise.resolve(TITLES),
+        command === "media_get"
+          ? Promise.resolve(null)
+          : Promise.resolve(command === "media_facets" ? FACETS : TITLES),
       );
     renderPage();
 
@@ -140,13 +145,16 @@ describe("LibraryPage", () => {
     await waitFor(() => expect(screen.getByText("Steins;Gate")).toBeInTheDocument());
   });
 
-  it("exposes the view switcher and defaults to the grid", async () => {
+  it("exposes the view switcher and defaults to the shelf", async () => {
+    localStorage.clear();
     mockLibrary(TITLES);
     renderPage();
-    await screen.findByText("Steins;Gate");
+    // The title in the middle is named in words; the others by their covers.
+    expect(await screen.findByRole("heading", { name: "Steins;Gate" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sword of the Dawn" })).toBeInTheDocument();
 
     expect(screen.getByRole("group", { name: "Library view" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Grid view" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Shelf view" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -185,7 +193,8 @@ describe("LibraryPage", () => {
     expect(screen.getAllByRole("img", { name: "Favorite" })).toHaveLength(1);
 
     await userEvent.click(screen.getByRole("button", { name: "List view" }));
-    expect(screen.getAllByRole("img", { name: "Favorite" })).toHaveLength(1);
+    // The row, and the cover in the pane beside the list.
+    expect(screen.getAllByRole("img", { name: "Favorite" })).toHaveLength(2);
 
     await userEvent.click(screen.getByRole("button", { name: "Compact list" }));
     expect(screen.getAllByRole("img", { name: "Favorite" })).toHaveLength(1);

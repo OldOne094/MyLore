@@ -1,4 +1,5 @@
 import { Star } from "lucide-react";
+import { formatDate } from "@/lib/format";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useAssetViews } from "@/features/library/api";
@@ -13,7 +14,7 @@ import { Badge, Button, EmptyState, Skeleton } from "@/components/ui";
 
 function ReviewsSkeleton() {
   return (
-    <div role="status" aria-label="Loading reviews" className="px-6 pt-6">
+    <div role="status" aria-busy="true" className="px-gutter pt-6">
       {Array.from({ length: 4 }, (_, index) => (
         <div key={index} className="mb-2 flex items-start gap-3 rounded-md px-3 py-3">
           <Skeleton className="size-10" />
@@ -25,12 +26,6 @@ function ReviewsSkeleton() {
       ))}
     </div>
   );
-}
-
-function formatDate(iso: string) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
 }
 
 export function ReviewsPage() {
@@ -68,7 +63,7 @@ export function ReviewsPage() {
   }
 
   return (
-    <div className="px-6 pt-6">
+    <div className="px-gutter pt-6">
       <ul className="flex flex-col gap-2">
         {items.map((item) => {
           const cover = covers.data?.find((asset) => asset.id === item.cover_asset_id);

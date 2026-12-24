@@ -196,18 +196,21 @@ fn list_status(value: Option<&str>) -> Option<String> {
     }
 }
 
-/// AniList scores are 0–100; we normalize to the app's 0–10 integer scale.
+/// Normalize an AniList score to the app's 1–10 integer scale. The export
+/// carries the user's own scale: 0–100, or 0–10 with or without decimals.
+/// shortcut: 1–10 on the 100-point scale reads as 10-point, fix if the export
+/// ever states its scale.
 fn score_to_rating(value: Option<&Value>) -> Option<String> {
     let score = match value {
-        Some(Value::Number(number)) => number.as_i64(),
-        Some(Value::String(text)) => text.trim().parse::<i64>().ok(),
+        Some(Value::Number(number)) => number.as_f64(),
+        Some(Value::String(text)) => text.trim().parse::<f64>().ok(),
         _ => None,
     }?;
-    if score <= 0 {
-        None
-    } else {
-        Some((score / 10).to_string())
+    if score <= 0.0 {
+        return None;
     }
+    let out_of_ten = if score > 10.0 { score / 10.0 } else { score };
+    Some((out_of_ten.clamp(1.0, 10.0) as i64).to_string())
 }
 
 /// `{ "year": y, "month": m, "day": d }` → `YYYY-MM-DD` (missing parts → 1).

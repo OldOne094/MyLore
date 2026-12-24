@@ -7,6 +7,7 @@ import {
   RefreshCcw,
   Star,
   Activity,
+  BookOpenText,
   Pencil,
   Trash2,
 } from "lucide-react";
@@ -23,7 +24,7 @@ import {
   TabsTrigger,
   useToast,
 } from "@/components/ui";
-import { useMediaDetailQuery, useAssetViews, useEnrichMedia } from "./api";
+import { useAssetViews, useMediaDetailQuery, useEnrichMedia } from "./api";
 import type { EnrichView } from "@/api";
 import { EditMediaDialog } from "./EditMediaDialog";
 import { NodeTree } from "./NodeTree";
@@ -33,8 +34,12 @@ import { useAcknowledgeWarnings, useReviewQuery } from "./review";
 import { EnrichDialog } from "./EnrichDialog";
 import { useDeleteMedia, useRestoreTrashItem } from "@/features/trash/api";
 import { counterMetaLabelKey, usesCounter, type CounterField } from "./mediaFields";
-import { STATUS_VARIANTS } from "./mediaMeta";
-import { CoverImage } from "./CoverImage";
+import { LogNextButton, MediaFacts, MediaProgress } from "./MediaSummary";
+import { Book } from "./Book";
+import { unitLabel } from "./progress";
+import { useRoomArt } from "./spotlight";
+import { useTrackingQuery } from "./tracking";
+import { ReadingHistory } from "@/features/reading-log/ReadingHistory";
 
 /* MISSION-042 — Media detail page. Hero (cover, title, meta badges, actions)
    above tabbed sections: Overview / Details / Tracking / Review. Overview and
@@ -43,15 +48,16 @@ import { CoverImage } from "./CoverImage";
    adds the user-owned StoryGraph-style badges to the hero — mood / pace chips
    and content-warning badges with a one-tap acknowledgment stamp. */
 
-type DetailTab = "overview" | "details" | "tracking" | "review";
+type DetailTab = "overview" | "details" | "tracking" | "review" | "history";
 
-const TABS: DetailTab[] = ["overview", "details", "tracking", "review"];
+const TABS: DetailTab[] = ["overview", "details", "tracking", "review", "history"];
 
 const TAB_ICONS: Record<DetailTab, typeof FileText> = {
   overview: FileText,
   details: ListTree,
   tracking: Activity,
   review: Star,
+  history: BookOpenText,
 };
 
 function prettyId(raw: string): string {
@@ -81,7 +87,7 @@ function counterCells(data: {
 
 function DetailSkeleton() {
   return (
-    <div className="flex flex-col gap-6 px-6 py-6">
+    <div className="flex flex-col gap-6 px-gutter py-6">
       <div className="flex gap-5">
         <Skeleton className="h-56 w-40" />
         <div className="flex flex-1 flex-col gap-3 pt-2">
@@ -116,8 +122,9 @@ export function MediaDetailPage() {
   const [enrichView, setEnrichView] = useState<EnrichView | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const { data, isPending, isError, refetch } = useMediaDetailQuery(id ?? "");
-  const { data: coverViews } = useAssetViews(data?.cover_asset_id ? [data.cover_asset_id] : []);
-  const cover = coverViews?.[0] ?? null;
+  useRoomArt(isPending ? undefined : data, true);
+  const { data: covers } = useAssetViews(data?.cover_asset_id ? [data.cover_asset_id] : []);
+  const progress = useTrackingQuery(data?.id ?? "").data?.progress;
   const { data: review } = useReviewQuery(data?.id ?? "", data != null);
   const deleteMedia = useDeleteMedia();
   const restoreTrashItem = useRestoreTrashItem();
@@ -200,85 +207,37 @@ export function MediaDetailPage() {
   const title = data.title_main;
 
   return (
-    <section aria-label={title} className="flex h-full min-h-0 flex-col overflow-y-auto">
-      <div className="flex flex-col gap-6 px-6 pb-8 pt-6">
+    <section
+      aria-label={title}
+      className="flex h-full min-h-0 items-start gap-6 overflow-y-auto pe-gutter"
+    >
+      <div className="reveal flex min-w-0 flex-1 flex-col gap-6 pb-10 ps-gutter">
         <Link
           to="/library"
-          className="inline-flex items-center gap-1.5 text-sm text-text-secondary transition-colors duration-150 ease-out hover:text-text-primary"
+          viewTransition
+          className="inline-flex items-center gap-1.5 self-start text-sm text-text-secondary transition-colors duration-150 ease-out hover:text-text-primary"
         >
           <ArrowLeft size={16} aria-hidden="true" className="rtl:rotate-180" />
           {t("detail.backToLibrary")}
         </Link>
 
-        <div className="flex flex-col gap-6 md:flex-row">
-          <div className="relative aspect-[2/3] w-40 shrink-0 overflow-hidden rounded-lg border border-border-subtle bg-bg-hover text-text-tertiary">
-            <CoverImage
-              asset={cover}
-              contentType={data.content_type}
-              alt={title}
-              iconSize={48}
-              className="absolute inset-0"
-              imgClassName="absolute inset-0"
-            />
-          </div>
-
+        <div className="mt-[clamp(0rem,8vh,6rem)]">
           <div className="flex min-w-0 flex-1 flex-col gap-3">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h1 dir="auto" className="text-2xl font-semibold text-text-primary">
-                  {title}
-                </h1>
-                {data.title_original ? (
-                  <p className="mt-1 text-sm text-text-tertiary">{data.title_original}</p>
-                ) : null}
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setEditOpen(true)}
-                  aria-label={t("library.editAria")}
-                >
-                  <Pencil size={14} aria-hidden="true" />
-                  {t("library.editTitle")}
-                </Button>
-                {data.provider ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleEnrich}
-                    disabled={enrichMedia.isPending}
-                    aria-label={t("enrich.refreshAria", { title, provider: data.provider })}
-                  >
-                    <RefreshCcw
-                      size={14}
-                      aria-hidden="true"
-                      className={enrichMedia.isPending ? "animate-spin" : undefined}
-                    />
-                    {enrichMedia.isPending ? t("enrich.refreshing") : t("enrich.refresh")}
-                  </Button>
-                ) : null}
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={handleDelete}
-                  disabled={deleteMedia.isPending || restoreTrashItem.isPending}
-                  aria-label={t("trash.deleteAria", { title })}
-                >
-                  <Trash2 size={14} aria-hidden="true" />
-                  {t("trash.delete")}
-                </Button>
-              </div>
-            </div>
-            {editOpen ? <EditMediaDialog media={data} onOpenChange={setEditOpen} /> : null}
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="accent">{t(`contentType.${data.content_type}`)}</Badge>
-              <Badge variant={STATUS_VARIANTS[data.pub_status] ?? "neutral"}>
-                {t(`pubStatus.${data.pub_status}`)}
-              </Badge>
-              {data.release_year ? (
-                <span className="text-sm tabular-nums text-text-tertiary">{data.release_year}</span>
+            <div className="flex flex-col items-start">
+              <h1
+                dir="auto"
+                className="line-clamp-4 text-balance text-[clamp(1.9rem,4.4vw,4.25rem)] font-extrabold leading-snug text-text-primary"
+              >
+                {title}
+              </h1>
+              {data.title_original ? (
+                <p dir="auto" className="mt-1 text-sm text-text-secondary">
+                  {data.title_original}
+                </p>
               ) : null}
+            </div>
+            <MediaFacts item={data} />
+            <div className="flex flex-wrap items-center gap-2 empty:hidden">
               {review?.pace ? <Badge variant="neutral">{t(`pace.${review.pace}`)}</Badge> : null}
               {(review?.moods ?? []).map((mood) => (
                 <Badge key={mood} variant="accent">
@@ -318,10 +277,54 @@ export function MediaDetailPage() {
               ) : null}
             </div>
             {data.synopsis ? (
-              <p className="max-w-2xl text-pretty text-sm leading-relaxed text-text-secondary">
+              // Scrolls rather than clamps: this is the one place to read it all.
+              <p
+                dir="auto"
+                tabIndex={0}
+                className="max-h-[7.5rem] max-w-[68ch] overflow-y-auto text-pretty text-text-primary"
+              >
                 {data.synopsis}
               </p>
             ) : null}
+            {progress ? <MediaProgress progress={progress} /> : null}
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              {progress ? (
+                <LogNextButton item={{ id: data.id, content_type: data.content_type, progress }} />
+              ) : null}
+              <Button
+                variant="ghost"
+                onClick={() => setEditOpen(true)}
+                aria-label={t("library.editAria")}
+              >
+                <Pencil size={15} aria-hidden="true" />
+                {t("library.editTitle")}
+              </Button>
+              {data.provider ? (
+                <Button
+                  variant="ghost"
+                  onClick={handleEnrich}
+                  disabled={enrichMedia.isPending}
+                  aria-label={t("enrich.refreshAria", { title, provider: data.provider })}
+                >
+                  <RefreshCcw
+                    size={15}
+                    aria-hidden="true"
+                    className={enrichMedia.isPending ? "animate-spin" : undefined}
+                  />
+                  {enrichMedia.isPending ? t("enrich.refreshing") : t("enrich.refresh")}
+                </Button>
+              ) : null}
+              <Button
+                variant="ghost"
+                onClick={handleDelete}
+                disabled={deleteMedia.isPending || restoreTrashItem.isPending}
+                aria-label={t("trash.deleteAria", { title })}
+              >
+                <Trash2 size={15} aria-hidden="true" />
+                {t("trash.delete")}
+              </Button>
+            </div>
+            {editOpen ? <EditMediaDialog media={data} onOpenChange={setEditOpen} /> : null}
           </div>
         </div>
 
@@ -357,7 +360,9 @@ export function MediaDetailPage() {
                 <MetaCell
                   key={field}
                   label={t(counterMetaLabelKey(field, data.content_type))}
-                  value={field === "durationMin" ? `${value} min` : String(value)}
+                  value={
+                    field === "durationMin" ? t("nodes.duration", { count: value }) : String(value)
+                  }
                 />
               ))}
             </div>
@@ -385,11 +390,24 @@ export function MediaDetailPage() {
             <TrackingTab mediaId={data.id} />
           </TabsContent>
 
-          <TabsContent value="review" className="pt-6">
-            <ReviewTab mediaId={data.id} />
+          <TabsContent value="review" className="pt-6" keepMounted>
+            <ReviewTab key={data.id} mediaId={data.id} />
+          </TabsContent>
+
+          <TabsContent value="history" className="pt-6">
+            <ReadingHistory mediaId={data.id} />
           </TabsContent>
         </Tabs>
       </div>
+      <Book
+        title={title}
+        contentType={data.content_type}
+        cover={covers?.[0]}
+        progress={progress}
+        page={progress?.next_label ? unitLabel(progress.next_label, t) : null}
+        viewTransitionName="book"
+        className="book-title-page"
+      />
       {enrichView ? (
         <EnrichDialog
           view={enrichView}

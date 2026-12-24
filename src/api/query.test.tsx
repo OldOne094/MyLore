@@ -23,6 +23,34 @@ describe("query client", () => {
   });
 });
 
+describe("library refresh", () => {
+  it("marks everything derived from the library stale after any write", async () => {
+    const client = createQueryClient();
+    const derived = [
+      queryKeys.media.detail("m-1"),
+      queryKeys.stats.summary(),
+      queryKeys.calendar.month(2026, 1),
+      queryKeys.recap.year(2026),
+      queryKeys.collection.members("c-1"),
+      queryKeys.search.local("dune"),
+    ];
+    const untouched = [
+      queryKeys.media.assets("a-1"),
+      queryKeys.search.external("dune", null),
+      queryKeys.settings.providers(),
+    ];
+    for (const key of [...derived, ...untouched]) client.setQueryData(key, "cached");
+
+    await client
+      .getMutationCache()
+      .build(client, { mutationFn: () => Promise.resolve() })
+      .execute(undefined);
+
+    for (const key of derived) expect(client.getQueryState(key)?.isInvalidated, key[0]).toBe(true);
+    for (const key of untouched) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+  });
+});
+
 describe("query keys", () => {
   it("builds namespaced, fan-out friendly keys", () => {
     expect(queryKeys.media.all()).toEqual(["media"]);

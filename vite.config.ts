@@ -23,6 +23,10 @@ export default defineConfig(async () => ({
 
   test: {
     environment: "jsdom",
+    // Node 25+ ships its own `localStorage` global, which shadows jsdom's and is
+    // undefined without a backing file. Older Node may not know the flag.
+    execArgv:
+      Number(process.versions.node.split(".")[0]) >= 25 ? ["--no-experimental-webstorage"] : [],
     setupFiles: ["./src/test/setup.ts"],
     css: false,
     // Playwright specs live in e2e/ and are run by `npm run e2e`, not Vitest.

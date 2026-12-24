@@ -2,7 +2,7 @@
    to the flat IPC arg shape (empty optional fields become null) and exposes a
    typed mutation that invalidates every library list on success. */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -15,12 +15,13 @@ import {
   media_list,
   media_nodes,
   media_overrides,
+  media_set_banner,
   media_set_cover,
   media_update,
   node_progress_range,
   node_progress_set,
 } from "@/api";
-import { queryKeys } from "@/api";
+import { invalidateLibrary, queryKeys } from "@/api";
 import { useToast } from "@/components/ui";
 import type { ContentNode, ProgressSummary } from "@/api";
 import { asList } from "@/lib/asList";
@@ -221,10 +222,11 @@ export function useMediaOverridesQuery(id: string) {
 /** Replace or clear a media's cover (MISSION-167). It goes through the image
     pipeline rather than writing a URL onto the row, so the image is downloaded
     once and cached for offline use. `null` removes the cover. */
-export function useSetMediaCover(id: string) {
+export function useSetMediaArt(id: string, slot: "cover" | "banner") {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (url: string | null): Promise<unknown> => media_set_cover({ id, url }),
+    mutationFn: (url: string | null): Promise<unknown> =>
+      slot === "cover" ? media_set_cover({ id, url }) : media_set_banner({ id, url }),
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.media.detail(id) }),
@@ -239,6 +241,8 @@ export function useMediaListQuery(args: MediaListArgs = MEDIA_LIST_DEFAULT_ARGS)
   return useQuery({
     queryKey: queryKeys.media.list(args),
     queryFn: async () => asList(await media_list(args)),
+    // A new filter keeps the old shelf up until its own result is in.
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -342,7 +346,7 @@ export function useNodeProgress(mediaId: string) {
     const previous = commit([nodeId], state);
     try {
       await node_progress_set({ nodeId: nodeId, nodeState: state });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.tracking.all() });
+      await invalidateLibrary(queryClient);
     } catch {
       queryClient.setQueryData(key, previous);
       toast.error({ title: t("progress.setErrorToast") });
@@ -359,7 +363,7 @@ export function useNodeProgress(mediaId: string) {
         nodeState: state,
       });
       queryClient.setQueryData(key, setNodeState(previous, new Set(affected), state));
-      await queryClient.invalidateQueries({ queryKey: queryKeys.tracking.all() });
+      await invalidateLibrary(queryClient);
     } catch {
       queryClient.setQueryData(key, previous);
       toast.error({ title: t("progress.rangeErrorToast") });

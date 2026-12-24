@@ -90,7 +90,7 @@ export function ExternalHitDetailDialog({
           {detail.isLoading ? (
             <DetailSkeleton />
           ) : detail.isError || !data ? (
-            <p className="text-sm text-destructive">{t("discover.detailError")}</p>
+            <p className="text-sm text-danger">{t("discover.detailError")}</p>
           ) : (
             <div className="flex flex-col gap-5">
               {/* Hero: cover + title + key meta */}

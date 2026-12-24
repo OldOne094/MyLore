@@ -62,6 +62,13 @@ macro_rules! string_enum {
     };
 }
 
+impl ContentType {
+    /// Whether the work is followed as numbered chapters or episodes.
+    pub fn has_serial_units(self) -> bool {
+        !matches!(self, Self::Movie | Self::Game | Self::Music | Self::Other)
+    }
+}
+
 string_enum! {
     /// What kind of work a media is (media.content_type CHECK).
     ContentType {

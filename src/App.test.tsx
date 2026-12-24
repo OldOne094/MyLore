@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, afterEach, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -88,10 +88,10 @@ afterEach(async () => {
 describe("App shell", () => {
   it("redirects the root to the first nav section", async () => {
     renderApp("/");
-    expect(await screen.findByText("Nothing in progress right now.")).toBeInTheDocument();
+    expect(await screen.findByText(i18n.t("dashboard.emptyTitle"))).toBeInTheDocument();
   });
 
-  it("navigates between sections via the nav rail", async () => {
+  it("navigates between sections via the top bar", async () => {
     const user = userEvent.setup();
     renderApp("/library");
     await user.click(screen.getByRole("link", { name: "Stats" }));
@@ -100,34 +100,42 @@ describe("App shell", () => {
 
   it("highlights the active nav item", async () => {
     renderApp("/library");
-    expect(screen.getByRole("link", { name: "Library" })).toHaveClass("bg-accent-soft");
+    expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("shows the status bar", () => {
-    renderApp("/library");
-    expect(screen.getByText("0 titles")).toBeInTheDocument();
-  });
-
-  it("switches the theme from the top bar", async () => {
+  it("opens the main menu on M and closes on a choice", async () => {
     const user = userEvent.setup();
     renderApp("/library");
-    await user.click(screen.getByRole("button", { name: "Dark" }));
+    await user.keyboard("m");
+    const menu = screen.getByRole("dialog");
+    expect(within(menu).getByText("0 titles")).toBeInTheDocument();
+    expect(within(menu).getByRole("link", { name: "Library" })).toHaveFocus();
+
+    await user.click(within(menu).getByRole("link", { name: "Trash" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Trash" })).toBeInTheDocument();
+  });
+
+  it("switches the theme from Settings", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings");
+    await user.click(await screen.findByRole("button", { name: "Dark" }));
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
   });
 
   it("switches the language to Arabic with RTL", async () => {
     const user = userEvent.setup();
-    renderApp("/library");
-    await user.click(screen.getByRole("button", { name: "ع" }));
+    renderApp("/settings");
+    await user.click(await screen.findByRole("button", { name: "ع" }));
     expect(await screen.findByRole("link", { name: "المكتبة" })).toBeInTheDocument();
     expect(document.documentElement.getAttribute("dir")).toBe("rtl");
     expect(document.documentElement.getAttribute("lang")).toBe("ar");
   });
 
-  it("switches the language to Spanish from the top bar (MISSION-163)", async () => {
+  it("switches the language to Spanish from Settings (MISSION-163)", async () => {
     const user = userEvent.setup();
-    renderApp("/library");
-    await user.click(screen.getByRole("button", { name: "ES" }));
+    renderApp("/settings");
+    await user.click(await screen.findByRole("button", { name: "ES" }));
     expect(await screen.findByRole("link", { name: "Biblioteca" })).toBeInTheDocument();
     expect(document.documentElement.getAttribute("dir")).toBe("ltr");
     expect(document.documentElement.getAttribute("lang")).toBe("es");

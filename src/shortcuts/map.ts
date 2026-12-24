@@ -10,8 +10,12 @@ export interface ShortcutMapEntry {
 
 export const SHORTCUTS: ShortcutMapEntry[] = [
   { id: "palette", combo: "Mod+K", labelKey: "palette" },
+  { id: "menu", combo: "M", labelKey: "menu" },
   { id: "quickCapture", combo: "Mod+Enter", labelKey: "quickCapture" },
   { id: "addTitle", combo: "Mod+N", labelKey: "addTitle" },
+  { id: "move", combo: "Arrows", labelKey: "move" },
+  { id: "back", combo: "Backspace", labelKey: "back" },
+  { id: "fullscreen", combo: "F11", labelKey: "fullscreen" },
   { id: "help", combo: "?", labelKey: "help" },
 ];
 

@@ -62,8 +62,10 @@ function OptionChip({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        "inline-flex h-[var(--control-height-compact)] items-center gap-1 rounded-full border border-border-subtle bg-bg-surface px-3 text-sm transition-colors duration-150 ease-out hover:bg-bg-hover",
-        active && "border-accent bg-accent text-bg-surface hover:bg-accent",
+        "inline-flex h-[var(--control-height-compact)] items-center gap-1 rounded-full border px-3 text-sm transition-colors duration-150 ease-out",
+        active
+          ? "border-accent bg-accent text-bg-surface"
+          : "border-border-subtle bg-bg-surface hover:bg-bg-hover",
       )}
     >
       {active && <Check size={12} aria-hidden="true" />}
@@ -301,7 +303,7 @@ export function LibraryFilterBar({
   const [saveName, setSaveName] = useState("");
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle px-5 py-2">
+    <div className="flex flex-wrap items-center gap-2">
       <Popover>
         <PopoverTrigger asChild>
           <Button

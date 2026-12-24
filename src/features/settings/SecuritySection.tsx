@@ -45,6 +45,7 @@ export function SecuritySection() {
     mutationFn: () => db_enable_encryption({ passphrase: pass1 }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.settings.dbSecurity() });
+      setPhase("idle");
       toast.success({ title: t("settings.encryptionEnabledToast") });
     },
     onError: (e) => setError(e instanceof Error ? e.message : String(e)),
@@ -56,7 +57,11 @@ export function SecuritySection() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.settings.dbSecurity() });
       toast.info({ title: t("settings.encryptionDisabledToast") });
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError: (e) =>
+      toast.error({
+        title: t("settings.saveFailed"),
+        description: e instanceof Error ? e.message : String(e),
+      }),
   });
 
   const busy = enable.isPending || disable.isPending;
@@ -112,7 +117,7 @@ export function SecuritySection() {
                   toast.info({ title: t("settings.encryptionCopied") });
                 }
               } catch {
-                /* clipboard unavailable */
+                toast.error({ title: t("settings.encryptionCopyFailed") });
               }
             }}
           >

@@ -51,7 +51,6 @@ describe("semantic shell", () => {
     expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeInTheDocument();
     expect(screen.getByRole("banner")).toBeInTheDocument();
     expect(screen.getByRole("main")).toHaveAttribute("id", "main-content");
-    expect(screen.getByRole("contentinfo")).toBeInTheDocument();
   });
 
   it("marks the active nav link with aria-current (MISSION-093)", () => {
@@ -87,13 +86,13 @@ describe("semantic shell", () => {
 });
 
 describe("screen-reader labels", () => {
-  it("names the theme and language controls", () => {
-    renderApp();
-    expect(screen.getByRole("button", { name: "Light" })).toBeInTheDocument();
+  it("names the theme and language controls", async () => {
+    renderApp("/settings");
+    expect(await screen.findByRole("button", { name: "Light" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "EN" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "ع" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Language")).toBeInTheDocument();
-    expect(screen.getByLabelText("Theme")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Language" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Theme" })).toBeInTheDocument();
   });
 
   it("names the palette combobox and its close button", () => {
@@ -104,8 +103,8 @@ describe("screen-reader labels", () => {
   });
 
   it("translates landmarks when the language changes", async () => {
-    renderApp();
-    fireEvent.click(screen.getByRole("button", { name: "ع" }));
+    renderApp("/settings");
+    fireEvent.click(await screen.findByRole("button", { name: "ع" }));
     expect(await screen.findByRole("navigation", { name: "التنقل الرئيسي" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "تخطَّ إلى المحتوى" })).toBeInTheDocument();
   });

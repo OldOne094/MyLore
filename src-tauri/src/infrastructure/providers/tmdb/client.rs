@@ -141,77 +141,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn maps_429_to_rate_limited() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/search/multi"))
-            .respond_with(ResponseTemplate::new(429))
-            .mount(&server)
-            .await;
-        let err = client_with(&server)
-            .get::<super::super::response::SearchResponse>("/search/multi", &[])
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ProviderError::RateLimited { .. }));
-    }
-
-    #[tokio::test]
-    async fn maps_401_to_auth_required() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/movie/1"))
-            .respond_with(ResponseTemplate::new(401))
-            .mount(&server)
-            .await;
-        let err = client_with(&server)
-            .get::<super::super::response::MediaDetails>("/movie/1", &[])
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ProviderError::AuthRequired { .. }));
-    }
-
-    #[tokio::test]
-    async fn maps_404_to_not_found() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/movie/999"))
-            .respond_with(ResponseTemplate::new(404))
-            .mount(&server)
-            .await;
-        let err = client_with(&server)
-            .get::<super::super::response::MediaDetails>("/movie/999", &[])
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ProviderError::NotFound { .. }));
-    }
-
-    #[tokio::test]
-    async fn maps_503_to_provider_down() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/movie/1"))
-            .respond_with(ResponseTemplate::new(503))
-            .mount(&server)
-            .await;
-        let err = client_with(&server)
-            .get::<super::super::response::MediaDetails>("/movie/1", &[])
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ProviderError::ProviderDown { .. }));
-    }
-
-    #[tokio::test]
-    async fn maps_invalid_json_to_invalid_response() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/movie/1"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
-            .mount(&server)
-            .await;
-        let err = client_with(&server)
-            .get::<super::super::response::MediaDetails>("/movie/1", &[])
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ProviderError::InvalidResponse { .. }));
+    async fn failures_become_typed_errors() {
+        crate::infrastructure::providers::test_support::assert_failures_are_typed(
+            PROVIDER_ID,
+            |uri| async move {
+                TmdbClient::with_endpoint(reqwest::Client::new(), uri)
+                    .with_api_key("test-key")
+                    .get::<serde_json::Value>("/movie/1", &[])
+                    .await
+            },
+        )
+        .await;
     }
 }

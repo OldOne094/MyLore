@@ -197,7 +197,11 @@ impl CollectionService {
         let mut out = Vec::with_capacity(rows.len());
         for (record, manual_count) in rows {
             let member_count = if record.is_smart {
-                self.smart_count(&record).await?
+                // One unreadable filter must not hide every other collection.
+                self.smart_count(&record).await.unwrap_or_else(|error| {
+                    tracing::warn!(%error, id = record.id, "smart collection filter failed");
+                    0
+                })
             } else {
                 manual_count
             };

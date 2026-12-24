@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { Button, EmptyState, Skeleton } from "@/components/ui";
 import { cn } from "@/lib/cn";
+import { dateLocale, formatDate } from "@/lib/format";
+import { unitLabel } from "@/features/library/progress";
 import { useCalendarMonthQuery, type CalendarDay, type CalendarItem } from "./api";
 
 /* MISSION-081 — Calendar page (REQ-CAL-001). A month grid of content-node
@@ -29,7 +31,7 @@ function dateKey(year: number, month: number, day: number): string {
 function CalendarSkeleton() {
   const { t } = useTranslation();
   return (
-    <section aria-label={t("nav.calendar")} role="status" className="px-6 py-5">
+    <section aria-label={t("nav.calendar")} role="status" className="px-gutter py-5">
       <div className="flex items-center justify-between">
         <Skeleton className="h-9 w-9" />
         <Skeleton className="h-4 w-32" />
@@ -100,7 +102,7 @@ export function CalendarPage() {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() + 1 };
   });
-  const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  const [selectedDay, setSelectedDay] = useState(() => new Date().getDate());
 
   const now = new Date();
   const isCurrentMonth = now.getFullYear() === cursor.year && now.getMonth() + 1 === cursor.month;
@@ -115,14 +117,14 @@ export function CalendarPage() {
   const monthReady = data?.year === cursor.year && data?.month === cursor.month;
   const byDate = new Map((monthReady ? data.days : []).map((day) => [day.date, day]));
 
-  const selectedKey = selectedDay != null ? dateKey(cursor.year, cursor.month, selectedDay) : null;
-  const dayInfo = selectedKey ? byDate.get(selectedKey) : undefined;
+  const selectedKey = dateKey(cursor.year, cursor.month, selectedDay);
+  const dayInfo = byDate.get(selectedKey);
 
   const today = new Date();
   const todayKey = dateKey(today.getFullYear(), today.getMonth() + 1, today.getDate());
   const isRtl = i18n.dir() === "rtl";
 
-  const monthLabel = new Date(cursor.year, cursor.month - 1, 1).toLocaleDateString(i18n.language, {
+  const monthLabel = new Date(cursor.year, cursor.month - 1, 1).toLocaleDateString(dateLocale(), {
     month: "long",
     year: "numeric",
   });
@@ -154,7 +156,7 @@ export function CalendarPage() {
   const cells = monthCells(cursor.year, cursor.month);
 
   return (
-    <section aria-label={t("nav.calendar")} className="px-6 py-5">
+    <section aria-label={t("nav.calendar")} className="px-gutter py-5">
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div>
           <div className="flex items-center justify-between">
@@ -232,14 +234,14 @@ export function CalendarPage() {
 
         <aside className="rounded-md border border-border-subtle bg-bg-surface p-4">
           <h2 className="text-sm font-semibold text-text-primary">{t("calendar.events")}</h2>
-          <p className="mt-1 text-xs text-text-tertiary">{selectedKey}</p>
+          <p className="mt-1 text-xs text-text-tertiary">{formatDate(`${selectedKey}T00:00:00`)}</p>
           {dayInfo && (dayInfo.airs.length > 0 || dayInfo.activity.length > 0) ? (
             <ul className="mt-3 flex flex-col gap-3">
               {dayInfo.airs.map((item, index) => (
                 <EventRow
                   key={`air-${index}`}
                   item={item}
-                  kindLabel={item.label ?? ""}
+                  kindLabel={unitLabel(item.label ?? "", t)}
                   time={null}
                   variant="air"
                 />

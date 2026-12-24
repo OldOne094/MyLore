@@ -162,4 +162,21 @@ describe("EditMediaDialog", () => {
     });
     expect(await screen.findByText("Cover updated")).toBeInTheDocument();
   });
+
+  it("sets a background without touching the cover", async () => {
+    mockWorld();
+    renderDialog();
+
+    const field = await screen.findByLabelText("Background image URL");
+    await userEvent.type(field, "https://img.test/wide.jpg");
+    await userEvent.click(screen.getByRole("button", { name: "Set background" }));
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith("media_set_banner", {
+        id: "m-1",
+        url: "https://img.test/wide.jpg",
+      });
+    });
+    expect(invoke).not.toHaveBeenCalledWith("media_set_cover", expect.anything());
+  });
 });

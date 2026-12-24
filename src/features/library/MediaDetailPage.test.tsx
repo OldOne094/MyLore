@@ -183,7 +183,13 @@ describe("MediaDetailPage", () => {
   });
 
   it("shows an error state with retry when loading fails", async () => {
-    vi.mocked(invoke).mockRejectedValueOnce("boom").mockResolvedValueOnce(DETAIL);
+    let failed = false;
+    vi.mocked(invoke).mockImplementation((cmd: string) => {
+      if (cmd !== "media_get") return Promise.resolve([]);
+      if (failed) return Promise.resolve(DETAIL);
+      failed = true;
+      return Promise.reject(new Error("boom"));
+    });
     renderPage();
 
     const retry = await screen.findByRole("button", { name: "Retry" });

@@ -1,5 +1,5 @@
 //! Live network integration test — exercises the REAL AniList adapter against
-//! the REAL GraphQL endpoint. Run manually: `cargo test --test live_network -- --nocapture`
+//! the REAL GraphQL endpoint. Run manually: `cargo test live_ -- --ignored --nocapture`
 //! These tests require internet access and are skipped in CI.
 use mylore_lib::domain::enums::ContentType;
 use mylore_lib::domain::provider::Provider;

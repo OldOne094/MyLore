@@ -1,8 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { readLanguage, setLanguage } from "@/i18n";
 import { readPreference } from "@/themes/theme";
 import { useTheme } from "@/themes/useTheme";
 import { PreferencesContext } from "./PreferencesContext";
+import { applyLook, DEFAULT_LOOK } from "./look";
 import { getPreferencesRepository } from "./repository";
 import type { Preferences } from "./types";
 
@@ -25,6 +34,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     language: readLanguage(),
     density: "comfortable",
     accent: "classic",
+    look: DEFAULT_LOOK,
   }));
   const repositoryRef = useRef(getPreferencesRepository());
   /* Armed by the first user mutation: a choice made while the store is still
@@ -82,6 +92,13 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     [persist, preferences],
   );
 
+  const setLook = useCallback(
+    (look: Preferences["look"]) => persist({ ...preferences, look }),
+    [persist, preferences],
+  );
+
+  useLayoutEffect(() => applyLook(preferences.look), [preferences.look]);
+
   // Reflect the accent choice on the root so the CSS variable overrides in
   // tokens.css apply everywhere (MISSION-112 freedom layer).
   useEffect(() => {
@@ -99,8 +116,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   }, [preferences.density]);
 
   const value = useMemo(
-    () => ({ preferences, setTheme, setLanguage: setLocale, setDensity, setAccent }),
-    [preferences, setTheme, setLocale, setDensity, setAccent],
+    () => ({ preferences, setTheme, setLanguage: setLocale, setDensity, setAccent, setLook }),
+    [preferences, setTheme, setLocale, setDensity, setAccent, setLook],
   );
 
   return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>;
