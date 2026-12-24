@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import "@/i18n";
 import i18n from "@/i18n";
 
@@ -56,6 +56,16 @@ describe("CoverImage", () => {
       expect(screen.queryByRole("img")).not.toBeInTheDocument();
       unmount();
     }
+  });
+
+  it("falls back to the placeholder icon when the cached file cannot be read", () => {
+    const { rerender } = render(<CoverImage asset={cachedAsset()} contentType="anime" alt="T" />);
+    fireEvent.error(screen.getByRole("img"));
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+
+    const again = cachedAsset({ local_path: "C:/appdata/images/a-2.jpg" });
+    rerender(<CoverImage asset={again} contentType="anime" alt="T" />);
+    expect(screen.getByRole("img")).toBeInTheDocument();
   });
 
   it("falls back to the placeholder icon when the asset is unresolved", () => {

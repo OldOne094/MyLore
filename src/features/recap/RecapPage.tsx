@@ -260,7 +260,7 @@ export function RecapPage() {
               icon={Flame}
               label={t("recap.longestStreak")}
               value={String(data.longest_streak)}
-              suffix={t("recap.days")}
+              suffix={t("recap.days", { count: data.longest_streak })}
             />
           </div>
 

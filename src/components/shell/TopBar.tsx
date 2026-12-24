@@ -75,10 +75,7 @@ function LookButton() {
           <Sparkles size={17} aria-hidden="true" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        className="max-h-[var(--radix-popover-content-available-height)] w-80 overflow-y-auto p-5"
-      >
+      <PopoverContent align="end" className="w-80 p-5">
         <LookPanel />
       </PopoverContent>
     </Popover>
@@ -92,12 +89,15 @@ export function TopBar() {
   const urlQuery = pathname === "/search" ? (searchParams.get("q") ?? "") : "";
   // Pages about one title, collection or group carry their own heading.
   const current = NAV_ITEMS.find((item) => item.path === pathname);
+  // A sixth name in the bar needs a wider window before the other five fit.
+  const everydayFrom = current && !EVERYDAY.has(current.key) ? "min-[1100px]:block" : "lg:block";
 
   return (
     <header className="relative flex h-16 shrink-0 items-center gap-4 px-gutter">
       <MainMenu />
       {current ? <h1 className="sr-only">{t(`nav.${current.key}`)}</h1> : null}
-      <nav aria-label={t("a11y.navTitle")} className="flex min-w-0 items-center gap-6">
+      {/* Never narrower than its names: the search field gives way instead. */}
+      <nav aria-label={t("a11y.navTitle")} className="flex shrink-0 items-center gap-4 xl:gap-6">
         {NAV_ITEMS.filter((item) => EVERYDAY.has(item.key) || item === current).map((item) => (
           <NavLink
             key={item.path}
@@ -108,7 +108,8 @@ export function TopBar() {
                 "whitespace-nowrap rounded-sm py-1 font-title transition-colors duration-150 ease-out",
                 isActive
                   ? "text-md font-bold text-text-primary"
-                  : "hidden text-base font-medium text-text-secondary hover:text-text-primary lg:block",
+                  : "hidden text-base font-medium text-text-secondary hover:text-text-primary",
+                !isActive && everydayFrom,
               )
             }
           >

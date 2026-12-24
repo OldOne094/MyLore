@@ -67,7 +67,9 @@ export function MediaRow({
         {dense ? null : (
           <p className="flex gap-x-4 truncate text-sm text-text-secondary">
             <span>{t(`contentType.${item.content_type}`)}</span>
-            <span>{t(`pubStatus.${item.pub_status}`)}</span>
+            {item.pub_status === "unknown" ? null : (
+              <span>{t(`pubStatus.${item.pub_status}`)}</span>
+            )}
             {item.release_year ? <span className="tabular-nums">{item.release_year}</span> : null}
           </p>
         )}

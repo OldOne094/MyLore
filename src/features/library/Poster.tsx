@@ -9,7 +9,8 @@ import { FavoriteFlag } from "./FavoriteFlag";
 import { ProgressBar } from "./ProgressBar";
 
 /* One cover. On a shelf without captions (`named`), a title that has no art
-   gets its name set on the room colour instead of an anonymous box. */
+   gets its name set on the room colour instead of an anonymous box, and one
+   that has art says its name when pointed at. */
 
 export function PosterArt({
   item,
@@ -38,15 +39,20 @@ export function PosterArt({
           plain && "text-white/70",
         )}
       />
-      {cached || !named ? null : (
+      {named ? (
         <span
           aria-hidden="true"
           dir="auto"
-          className="absolute inset-x-0 top-0 line-clamp-5 p-3 text-start font-title text-md font-bold leading-snug text-text-primary [.cloth~&]:text-white"
+          className={cn(
+            "absolute inset-x-0 text-start font-title font-bold leading-snug",
+            cached
+              ? "poster-name bottom-0 px-3 pb-5 pt-12 text-base text-white"
+              : "top-0 line-clamp-5 p-3 text-md text-text-primary [.cloth~&]:text-white",
+          )}
         >
           {item.title}
         </span>
-      )}
+      ) : null}
       {item.favorite ? (
         <FavoriteFlag
           size={13}

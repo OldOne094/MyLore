@@ -24,7 +24,7 @@ import {
   TabsTrigger,
   useToast,
 } from "@/components/ui";
-import { useAssetViews, useMediaDetailQuery, useEnrichMedia } from "./api";
+import { useAssetViews, useEnrichMedia, useMediaDetailQuery, useMediaFacetsQuery } from "./api";
 import type { EnrichView } from "@/api";
 import { EditMediaDialog } from "./EditMediaDialog";
 import { NodeTree } from "./NodeTree";
@@ -124,6 +124,7 @@ export function MediaDetailPage() {
   const { data, isPending, isError, refetch } = useMediaDetailQuery(id ?? "");
   useRoomArt(isPending ? undefined : data, true);
   const { data: covers } = useAssetViews(data?.cover_asset_id ? [data.cover_asset_id] : []);
+  const facets = useMediaFacetsQuery();
   const progress = useTrackingQuery(data?.id ?? "").data?.progress;
   const { data: review } = useReviewQuery(data?.id ?? "", data != null);
   const deleteMedia = useDeleteMedia();
@@ -366,7 +367,7 @@ export function MediaDetailPage() {
                 />
               ))}
             </div>
-            {data.genres.length > 0 ? (
+            {data.genres.length > 0 && !facets.isPending ? (
               <div className="mt-8 flex flex-col gap-2">
                 <h2 className="text-xs uppercase tracking-wide text-text-tertiary">
                   {t("detail.metaGenres")}
@@ -374,7 +375,7 @@ export function MediaDetailPage() {
                 <div className="flex flex-wrap gap-1.5">
                   {data.genres.map((genre) => (
                     <Badge key={genre} variant="neutral">
-                      {prettyId(genre)}
+                      {facets.data?.genres.find(({ id }) => id === genre)?.name ?? prettyId(genre)}
                     </Badge>
                   ))}
                 </div>

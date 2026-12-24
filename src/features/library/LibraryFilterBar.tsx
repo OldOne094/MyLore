@@ -109,7 +109,7 @@ function FiltersPopover({
     });
 
   const option = (active: boolean, onClick: () => void, label: string) => (
-    <OptionChip label={label} active={active} onClick={onClick} />
+    <OptionChip key={label} label={label} active={active} onClick={onClick} />
   );
 
   return (
