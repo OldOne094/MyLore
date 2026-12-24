@@ -102,9 +102,20 @@ impl ProgressService {
         self.mark_many(media_id, &order[start..=end], state).await
     }
 
-    /// Mark nodes in one transaction, log the ones that actually changed and
-    /// run the auto-status rule.
+    /// [`write_many`](Self::write_many), then the auto-status rule.
     async fn mark_many(
+        &self,
+        media_id: &str,
+        ids: &[String],
+        state: NodeProgressState,
+    ) -> Result<Vec<String>, AppError> {
+        let written = self.write_many(media_id, ids, state).await?;
+        self.sync_auto_status(media_id).await;
+        Ok(written)
+    }
+
+    /// Mark nodes in one transaction and log the ones that actually changed.
+    async fn write_many(
         &self,
         media_id: &str,
         ids: &[String],
@@ -124,12 +135,12 @@ impl ProgressService {
         for id in written.iter().filter(|id| !already.contains(*id)) {
             log_progress(&self.pool, media_id, id, state.as_str()).await;
         }
-        self.sync_auto_status(media_id).await;
         Ok(written)
     }
 
     /// Make sure at least the first `count` units are read. Never moves back,
-    /// so a stale source cannot undo progress made here.
+    /// so a stale source cannot undo progress made here. The status is left to
+    /// the caller: the units listed here may run out before the book does.
     pub async fn advance_to(&self, media_id: &str, count: i64) -> Result<(), AppError> {
         let units = tracking::units_in_order(&self.pool, media_id).await?;
         if units.is_empty() {
@@ -138,7 +149,7 @@ impl ProgressService {
                 .and_then(|row| row.current_position)
                 .unwrap_or(0);
             if count > at {
-                self.set_position(media_id, count).await?;
+                self.write_position(media_id, count).await?;
             }
             return Ok(());
         }
@@ -155,7 +166,7 @@ impl ProgressService {
             .map(|(id, _)| id)
             .collect();
         if !ids.is_empty() {
-            self.mark_many(media_id, &ids, state).await?;
+            self.write_many(media_id, &ids, state).await?;
         }
         Ok(())
     }
@@ -168,6 +179,12 @@ impl ProgressService {
         media_id: &str,
         position: i64,
     ) -> Result<ProgressSummary, AppError> {
+        self.write_position(media_id, position).await?;
+        self.sync_auto_status(media_id).await;
+        self.summary_for(media_id).await
+    }
+
+    async fn write_position(&self, media_id: &str, position: i64) -> Result<(), AppError> {
         let position = u32::try_from(position)
             .map_err(|_| AppError::validation("position must be zero or more"))?;
         if media::get(&self.pool, media_id).await?.is_none() {
@@ -190,8 +207,7 @@ impl ProgressService {
             let meta = serde_json::json!({ "position": position });
             log_tracking(&self.pool, media_id, None, "progress", &meta).await;
         }
-        self.sync_auto_status(media_id).await;
-        self.summary_for(media_id).await
+        Ok(())
     }
 
     /// Run the auto-status rule after a progress write. The write itself has

@@ -1,8 +1,10 @@
 //! Reading sessions and the last-seen state of each e-reader log file.
 
+use chrono::{DateTime, Local, Utc};
 use sqlx::SqlitePool;
 
 use crate::error::AppError;
+use crate::infrastructure::repositories::tracking::{TrackingRecord, UNIT_KINDS};
 
 /// One sitting with a book.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -72,6 +74,26 @@ pub async fn sessions(
         .collect())
 }
 
+/// When the chapters of titles without chapter rows were read: every sitting
+/// (its start) with its share of the title's chapters, by the text it covered,
+/// or by its length when the reader does not count text (comics).
+/// shortcut: chapters jumped over count as read, until the log names the ones read.
+pub async fn chapters_by_sitting(pool: &SqlitePool) -> Result<Vec<(String, f64)>, AppError> {
+    let sql = format!(
+        "WITH sat AS ( \
+           SELECT s.media_id, s.started_at, l.chapters_read, \
+                  1.0 * IIF(SUM(s.chars) OVER (PARTITION BY s.media_id) > 0, s.chars, s.seconds) \
+                    AS weight \
+           FROM reading_session s JOIN reading_log l ON l.media_id = s.media_id \
+           WHERE NOT EXISTS (SELECT 1 FROM content_node cn \
+                             WHERE cn.media_id = s.media_id AND cn.kind IN ({UNIT_KINDS})) \
+         ) \
+         SELECT started_at, COALESCE( \
+           chapters_read * weight / SUM(weight) OVER (PARTITION BY media_id), 0.0) FROM sat"
+    );
+    Ok(sqlx::query_as(&sql).fetch_all(pool).await?)
+}
+
 pub async fn state(pool: &SqlitePool, media_id: &str) -> Result<Option<LogState>, AppError> {
     let row: Option<(i64, String, String)> = sqlx::query_as(
         "SELECT chapters_read, status, synced_at FROM reading_log WHERE media_id = ?",
@@ -97,6 +119,62 @@ pub async fn set_state(tx: &mut Tx<'_>, media_id: &str, state: &LogState) -> Res
     .bind(state.chapters_read)
     .bind(&state.status)
     .bind(&state.synced_at)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// The services stamp everything a sync changes with the moment of the sync.
+/// Put back when the reading itself happened; a date set before the sync stays.
+/// `before` is the tracking row the sync found and `since` the time it began.
+pub async fn date_by_reading(
+    tx: &mut Tx<'_>,
+    media_id: &str,
+    before: Option<&TrackingRecord>,
+    since: &str,
+    first: DateTime<Utc>,
+    last: DateTime<Utc>,
+) -> Result<(), AppError> {
+    let day = |at: DateTime<Utc>| at.with_timezone(&Local).format("%Y-%m-%d").to_string();
+    let started = before.and_then(|row| row.started_at.as_deref());
+    let last_at = last.to_rfc3339();
+    sqlx::query(
+        "UPDATE tracking SET \
+           started_at = CASE WHEN started_at IS NULL THEN NULL ELSE COALESCE(?2, ?3) END, \
+           finished_at = CASE WHEN finished_at IS NULL THEN NULL ELSE COALESCE(?4, ?5) END, \
+           updated_at = MAX(COALESCE(?6, ''), ?7) \
+         WHERE media_id = ?1",
+    )
+    .bind(media_id)
+    .bind(started)
+    .bind(day(first))
+    .bind(before.and_then(|row| row.finished_at.as_deref()))
+    .bind(day(last))
+    .bind(before.map(|row| row.updated_at.as_str()))
+    .bind(&last_at)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "UPDATE activity SET created_at = CASE kind WHEN 'started' THEN ?3 ELSE ?4 END \
+         WHERE media_id = ?1 AND created_at >= ?2 AND kind IN ('started','progress','completed')",
+    )
+    .bind(media_id)
+    .bind(since)
+    .bind(if started.is_none() {
+        first.to_rfc3339()
+    } else {
+        last_at.clone()
+    })
+    .bind(&last_at)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "UPDATE node_progress SET read_at = ?3 WHERE read_at >= ?2 \
+         AND node_id IN (SELECT id FROM content_node WHERE media_id = ?1)",
+    )
+    .bind(media_id)
+    .bind(since)
+    .bind(&last_at)
     .execute(&mut **tx)
     .await?;
     Ok(())

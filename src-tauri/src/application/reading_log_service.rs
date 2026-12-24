@@ -13,14 +13,14 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use base64::Engine as _;
-use chrono::{DateTime, Local, SecondsFormat, Utc};
+use chrono::{DateTime, Local, SecondsFormat, TimeDelta, Utc};
 use sqlx::SqlitePool;
 
 use crate::application::image_service::ImageService;
 use crate::application::media_service::{AddMediaInput, MediaService};
 use crate::application::progress_service::ProgressService;
 use crate::application::tracking_service::TrackingService;
-use crate::domain::enums::{ContentType, CoreStatus};
+use crate::domain::enums::{ContentType, CoreStatus, MediaStatus};
 use crate::domain::identity::{self, IdentityKind};
 use crate::domain::value_objects::Title;
 use crate::error::AppError;
@@ -50,6 +50,9 @@ struct LogFile {
     work_kind: Option<String>,
     #[serde(default)]
     source_url: Option<String>,
+    /// Whether the work itself goes on, in the words of [`MediaStatus`].
+    #[serde(default)]
+    work_status: Option<String>,
     #[serde(default)]
     genres: Vec<String>,
     chapters_read: u32,
@@ -71,6 +74,20 @@ struct LogSession {
     seconds: u32,
     #[serde(default)]
     chars: u32,
+}
+
+impl LogFile {
+    /// The work's own status; a word unknown here is no reason to refuse the file.
+    fn pub_status(&self) -> Option<MediaStatus> {
+        MediaStatus::from_str(self.work_status.as_deref()?).ok()
+    }
+
+    /// When the first sitting began and the last one ended.
+    fn span(&self) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+        let end = |s: &LogSession| s.started_at + TimeDelta::seconds(s.seconds.into());
+        let first = self.sessions.iter().map(|s| s.started_at).min()?;
+        Some((first, self.sessions.iter().map(end).max()?))
+    }
 }
 
 /// A library title a book might be.
@@ -429,7 +446,7 @@ impl ReadingLogService {
                 title: log.title.clone(),
                 content_type: content_type.to_string(),
                 format: None,
-                pub_status: None,
+                pub_status: log.pub_status().map(|status| status.as_str().to_string()),
                 synopsis: None,
                 release_year: None,
                 language: None,
@@ -465,6 +482,19 @@ impl ReadingLogService {
             .await?
             .ok_or_else(|| AppError::validation(format!("media not found: {media_id}")))?;
         let last = reading_log::state(&self.pool, media_id).await?;
+        let before = tracking::get_tracking(&self.pool, media_id).await?;
+        let since = Utc::now().to_rfc3339();
+        let progress = ProgressService::new(self.pool.clone());
+        let read = i64::from(log.chapters_read);
+        // Going over a completed title again changes nothing; only chapters past
+        // the ones counted here open it again.
+        let again = match &before {
+            Some(row) if row.core_status == CoreStatus::Completed.as_str() => {
+                let done = progress.summary_for(media_id).await?.completed;
+                done == 0 || read <= done
+            }
+            _ => false,
+        };
 
         if record.cover_asset_id.is_none() {
             if let Some(bytes) = log.cover.as_deref().and_then(decode_cover) {
@@ -483,15 +513,29 @@ impl ReadingLogService {
                 .await?;
             }
         }
-
-        let read = i64::from(log.chapters_read);
-        if last.as_ref().is_none_or(|last| read > last.chapters_read) && read > 0 {
-            ProgressService::new(self.pool.clone())
-                .advance_to(media_id, read)
-                .await?;
+        // Likewise its status, unless the user chose one or the work is over.
+        if let (Some(status), None) = (log.pub_status(), &record.provider) {
+            sqlx::query(
+                "UPDATE media SET pub_status = ?1 \
+                 WHERE id = ?2 AND pub_status NOT IN (?1, 'completed', 'cancelled') \
+                   AND NOT EXISTS (SELECT 1 FROM media_field_override \
+                                   WHERE media_id = ?2 AND field = 'pub_status')",
+            )
+            .bind(status.as_str())
+            .bind(media_id)
+            .execute(&self.pool)
+            .await?;
         }
-        if last.as_ref().is_none_or(|last| last.status != log.status) {
-            self.apply_status(media_id, &log.status).await?;
+
+        let further = read > 0 && last.as_ref().is_none_or(|last| read > last.chapters_read);
+        let told = last.as_ref().is_none_or(|last| last.status != log.status);
+        let auto = before.as_ref().is_none_or(|row| row.auto_track != 0);
+        if further && !again {
+            progress.advance_to(media_id, read).await?;
+        }
+        if (told || further && auto) && !again {
+            self.apply_status(media_id, log, told && last.is_some())
+                .await?;
         }
 
         let sessions: Vec<SessionRecord> = log
@@ -516,6 +560,10 @@ impl ReadingLogService {
             synced_at: Utc::now().to_rfc3339(),
         };
         reading_log::set_state(&mut tx, media_id, &state).await?;
+        if let Some((first, end)) = log.span() {
+            reading_log::date_by_reading(&mut tx, media_id, before.as_ref(), &since, first, end)
+                .await?;
+        }
         sqlx::query("INSERT OR IGNORE INTO reading_log_book (source_id) VALUES (?)")
             .bind(&log.id)
             .execute(&mut *tx)
@@ -524,26 +572,48 @@ impl ReadingLogService {
         Ok(news)
     }
 
-    /// Move the title to the status the reader shows, but only out of a state
-    /// that status can follow; a choice made here (on hold, repeat…) stays.
-    async fn apply_status(&self, media_id: &str, status: &str) -> Result<(), AppError> {
-        let current = tracking::get_tracking(&self.pool, media_id).await?;
-        let current = match &current {
+    /// Move the title to the status the reader shows. A choice made here (on
+    /// hold, dropped, repeat) only gives way when the reader's status `changed`
+    /// since the last sync.
+    async fn apply_status(
+        &self,
+        media_id: &str,
+        log: &LogFile,
+        changed: bool,
+    ) -> Result<(), AppError> {
+        let row = tracking::get_tracking(&self.pool, media_id).await?;
+        let mut current = match &row {
             Some(row) => CoreStatus::from_str(&row.core_status)?,
             None => CoreStatus::Planned,
         };
-        let open = matches!(
+        let chosen = matches!(
             current,
-            CoreStatus::Planned | CoreStatus::InProgress | CoreStatus::Wishlist
+            CoreStatus::OnHold | CoreStatus::Dropped | CoreStatus::Repeat
         );
-        let target = match status {
-            "finished" if open => CoreStatus::Completed,
-            "stopped" if open => CoreStatus::Dropped,
-            // Picked up again in the reader.
-            "reading" if open || current == CoreStatus::Dropped => CoreStatus::InProgress,
-            "later" if current == CoreStatus::Planned => CoreStatus::Planned,
+        if chosen && !changed {
+            return Ok(());
+        }
+        // Whatever it is now, it was begun: that step stamps the start date.
+        if log.chapters_read > 0 && matches!(current, CoreStatus::Planned | CoreStatus::Wishlist) {
+            current = CoreStatus::InProgress;
+            self.set_status(media_id, current).await?;
+        }
+        let target = match log.status.as_str() {
+            "finished" => CoreStatus::Completed,
+            "reading" if current != CoreStatus::Repeat => CoreStatus::InProgress,
+            "stopped" if current != CoreStatus::Dropped => CoreStatus::OnHold,
+            // Put off after it was begun.
+            "later" if current == CoreStatus::InProgress => CoreStatus::OnHold,
+            "later" if row.is_none() => return self.set_status(media_id, current).await,
             _ => return Ok(()),
         };
+        if target != current {
+            self.set_status(media_id, target).await?;
+        }
+        Ok(())
+    }
+
+    async fn set_status(&self, media_id: &str, target: CoreStatus) -> Result<(), AppError> {
         TrackingService::new(self.pool.clone())
             .set_status(media_id, target.as_str())
             .await?;
@@ -642,6 +712,13 @@ mod tests {
             media::get(&self.pool, &media_id).await.unwrap().unwrap()
         }
 
+        async fn set_status(&self, media_id: &str, status: &str) {
+            TrackingService::new(self.pool.clone())
+                .set_status(media_id, status)
+                .await
+                .unwrap();
+        }
+
         async fn tracking(&self, media_id: &str) -> (String, Option<i64>) {
             let row = tracking::get_tracking(&self.pool, media_id)
                 .await
@@ -708,19 +785,123 @@ mod tests {
         f.write("b1", "Book", 10, "stopped", "");
         f.service.sync().await.unwrap();
         let id = f.media("b1").await.id;
-        assert_eq!(f.tracking(&id).await.0, "dropped");
+        assert_eq!(f.tracking(&id).await.0, "on_hold");
 
-        TrackingService::new(f.pool.clone())
-            .set_status(&id, "on_hold")
-            .await
-            .unwrap();
+        f.set_status(&id, "dropped").await;
         ProgressService::new(f.pool.clone())
             .set_position(&id, 7)
             .await
             .unwrap();
         f.service.forget_seen();
         f.service.sync().await.unwrap();
-        assert_eq!(f.tracking(&id).await, ("on_hold".to_string(), Some(7)));
+        assert_eq!(f.tracking(&id).await, ("dropped".to_string(), Some(7)));
+
+        // More of it was read, yet only a new status there undoes the choice here.
+        f.write("b1", "Book", 11, "stopped", "");
+        f.service.sync().await.unwrap();
+        assert_eq!(f.tracking(&id).await, ("dropped".to_string(), Some(11)));
+        f.write("b1", "Book", 11, "reading", "");
+        f.service.sync().await.unwrap();
+        assert_eq!(f.tracking(&id).await.0, "in_progress");
+        f.write("b1", "Book", 11, "later", "");
+        f.service.sync().await.unwrap();
+        assert_eq!(f.tracking(&id).await.0, "on_hold");
+    }
+
+    #[tokio::test]
+    async fn a_completed_title_is_only_reopened_by_new_chapters() {
+        let f = fixture("reading_log_again").await;
+        f.write("b1", "Book", 100, "finished", "");
+        f.service.sync().await.unwrap();
+        let id = f.media("b1").await.id;
+        f.write("b1", "Book", 3, "reading", "");
+        f.service.sync().await.unwrap();
+        assert_eq!(f.tracking(&id).await, ("completed".into(), Some(100)));
+        f.write("b1", "Book", 101, "reading", "");
+        f.service.sync().await.unwrap();
+        assert_eq!(f.tracking(&id).await, ("in_progress".into(), Some(101)));
+
+        // Completed here by hand, with no position noted.
+        f.write("b2", "Other", 0, "later", "");
+        f.service.sync().await.unwrap();
+        let id = f.media("b2").await.id;
+        assert_eq!(f.tracking(&id).await, ("planned".into(), None));
+        f.set_status(&id, "completed").await;
+        f.write("b2", "Other", 5, "reading", "");
+        f.service.sync().await.unwrap();
+        assert_eq!(f.tracking(&id).await, ("completed".into(), None));
+    }
+
+    #[tokio::test]
+    async fn everything_is_dated_by_the_sittings_not_by_the_sync() {
+        let f = fixture("reading_log_dates").await;
+        let local = |at: &str| {
+            let at = DateTime::parse_from_rfc3339(at).unwrap();
+            at.with_timezone(&Local).format("%Y-%m-%d").to_string()
+        };
+        let first = r#"{"startedAt":"2026-01-01T10:00:00Z","seconds":600,"chars":9000}"#;
+        f.write("b1", "Book", 100, "finished", first);
+        f.service.sync().await.unwrap();
+        let id = f.media("b1").await.id;
+        let row = tracking::get_tracking(&f.pool, &id).await.unwrap().unwrap();
+        assert_eq!(row.started_at, Some(local("2026-01-01T10:00:00Z")));
+        assert_eq!(row.finished_at, Some(local("2026-01-01T10:10:00Z")));
+        assert_eq!(row.updated_at, "2026-01-01T10:10:00+00:00");
+        let events: Vec<(String, String)> = sqlx::query_as(
+            "SELECT kind, substr(created_at, 1, 16) FROM activity \
+             WHERE media_id = ? AND kind != 'added' ORDER BY created_at, kind DESC",
+        )
+        .bind(&id)
+        .fetch_all(&f.pool)
+        .await
+        .unwrap();
+        let at = |kind: &str, time: &str| (kind.to_string(), format!("2026-01-01T{time}"));
+        assert_eq!(
+            events,
+            [
+                at("started", "10:00"),
+                at("progress", "10:10"),
+                at("completed", "10:10")
+            ]
+        );
+
+        // Dates that were already here are the user's.
+        f.write("b2", "Other", 1, "reading", "");
+        f.service.sync().await.unwrap();
+        let id = f.media("b2").await.id;
+        let before = tracking::get_tracking(&f.pool, &id).await.unwrap().unwrap();
+        assert_eq!(before.started_at, Some(local(&Utc::now().to_rfc3339())));
+        f.write("b2", "Other", 100, "finished", first);
+        f.service.sync().await.unwrap();
+        let row = tracking::get_tracking(&f.pool, &id).await.unwrap().unwrap();
+        assert_eq!(row.started_at, before.started_at);
+        assert_eq!(row.updated_at, before.updated_at);
+    }
+
+    #[tokio::test]
+    async fn the_work_going_on_or_ending_is_taken_from_the_reader() {
+        let f = fixture("reading_log_work").await;
+        let write = |work: &str| {
+            let body = format!(
+                r#"{{"format":"{FORMAT}","version":1,"id":"b1","title":"Book","chaptersRead":0,
+                "status":"reading","sessions":[],"workStatus":{work}}}"#
+            );
+            std::fs::write(f.folder.join("b1.json"), body).unwrap();
+            f.service.forget_seen();
+        };
+        // A word this version does not know says nothing, and "ongoing" is no
+        // news about a work that has ended.
+        for (work, expected) in [
+            ("null", "unknown"),
+            ("\"ongoing\"", "ongoing"),
+            ("\"paused?\"", "ongoing"),
+            ("\"completed\"", "completed"),
+            ("\"ongoing\"", "completed"),
+        ] {
+            write(work);
+            assert!(f.service.sync().await.unwrap().failed.is_empty());
+            assert_eq!(f.media("b1").await.pub_status, expected, "{work}");
+        }
     }
 
     #[tokio::test]

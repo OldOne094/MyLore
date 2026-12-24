@@ -12,7 +12,7 @@ use sqlx::Row;
 use crate::error::AppError;
 
 /// Reading content types (everything except anime/tv/movie/other).
-pub const READING_TYPES: &str = "'book','novel','web_novel','manga','manhwa','manhua'";
+pub const READING_TYPES: &str = "'book','novel','web_novel','manga','manhwa','manhua','comic'";
 
 /// One consumed node within the window.
 #[derive(Debug, Clone)]

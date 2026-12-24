@@ -18,11 +18,12 @@ use crate::application::stats_service::StatCount;
 use crate::error::AppError;
 use crate::infrastructure::repositories::calendar::activity_in_range;
 use crate::infrastructure::repositories::reading::{monthly_reading, reading_formats, taste_rows};
+use crate::infrastructure::repositories::reading_log::chapters_by_sitting;
 
 fn is_reading(content_type: &str) -> bool {
     matches!(
         content_type,
-        "book" | "novel" | "web_novel" | "manga" | "manhwa" | "manhua"
+        "book" | "novel" | "web_novel" | "manga" | "manhwa" | "manhua" | "comic"
     )
 }
 
@@ -103,6 +104,19 @@ impl ReadingRecapService {
             if row.content_type == "book" {
                 bucket.pages += row.page_count.unwrap_or(1).max(0) as u32;
             }
+        }
+        let mut from_log = [0.0; 12];
+        for (started_at, chapters) in chapters_by_sitting(&self.pool).await? {
+            let Ok(dt) = DateTime::parse_from_rfc3339(&started_at) else {
+                continue;
+            };
+            let local = dt.with_timezone(&Local);
+            if local.year() == year as i32 {
+                from_log[local.month0() as usize] += chapters;
+            }
+        }
+        for (bucket, chapters) in by_month.iter_mut().zip(from_log) {
+            bucket.chapters += chapters.round() as u32;
         }
 
         let mut finished = HashSet::new();
@@ -354,6 +368,54 @@ mod tests {
                 },
             ]
         );
+
+        pool.close().await;
+        cleanup_files(&path);
+    }
+
+    #[tokio::test]
+    async fn chapters_from_the_reading_log_fall_in_the_months_they_were_read() {
+        let (pool, path) = migrated_pool("reading_recap_log.db").await;
+        // A novel by its text, a comic (no text) by time, and a title whose
+        // chapters are already counted one by one above.
+        for (id, kind, read) in [
+            ("m-1", "web_novel", 40),
+            ("m-2", "comic", 3),
+            ("m-3", "manga", 9),
+        ] {
+            seed_media(&pool, id, kind, None).await;
+            sqlx::query("INSERT INTO reading_log VALUES (?, ?, 'reading', 'x')")
+                .bind(id)
+                .bind(read)
+                .execute(&pool)
+                .await
+                .expect("log");
+        }
+        seed_chapter(&pool, "c1", "m-3", None).await;
+        for (id, month, seconds, chars) in [
+            ("m-1", 3, 900, 1000),
+            ("m-1", 6, 100, 3000),
+            ("m-2", 6, 200, 0),
+            ("m-2", 7, 100, 0),
+            ("m-3", 3, 100, 0),
+        ] {
+            sqlx::query("INSERT INTO reading_session VALUES (?, ?, ?, ?)")
+                .bind(id)
+                .bind(at_local(2026, month, 10, 9, 0))
+                .bind(seconds)
+                .bind(chars)
+                .execute(&pool)
+                .await
+                .expect("session");
+        }
+
+        let recap = ReadingRecapService::new(pool.clone())
+            .recap(2026)
+            .await
+            .expect("recap");
+        let chapters: Vec<u32> = recap.by_month.iter().map(|m| m.chapters).collect();
+        assert_eq!(chapters, [0, 0, 10, 0, 0, 32, 1, 0, 0, 0, 0, 0]);
+        assert_eq!(recap.totals.chapters, 43);
 
         pool.close().await;
         cleanup_files(&path);
