@@ -125,12 +125,18 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build
+cargo clippy --all-targets --features p2p -- -D warnings
+cargo test --features p2p
 npm run lint          # eslint
 npm run codegen:check # IPC contract ↔ generated TS drift guard
 npm run format:check  # prettier
 npm test              # vitest
 npm run build         # tsc + vite build
 ```
+
+Plus one **ubuntu-only `db-encryption` job** (SQLCipher needs `perl`, `nasm` and `cmake` on top of
+the Tauri deps) running `cargo clippy --all-targets --features db-encryption -- -D warnings` and
+`cargo test --features db-encryption` (MISSION-181).
 
 Local parity: `npm run e2e` for the Playwright flows (not wired into CI), and
 `cargo test -- --ignored` for the live-network probes (manual only).

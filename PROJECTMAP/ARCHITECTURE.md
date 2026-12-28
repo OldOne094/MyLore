@@ -391,8 +391,9 @@ has no type column. `delimiter` is the CSV field delimiter, `separator` splits m
     `reading_group_p2p.rs` owns: the group key (XChaCha20-Poly1305, minted on first use, stored in
     the shared secret store under `readingGroup.key.<group_id>`), envelope sealing with
     `group_id|epoch` as AAD (so a removed-member epoch bump invalidates old envelopes), the
-    out-of-band **invite** (`mylore://group-invite#…` link + QR JSON carrying group id, key and
-    relays; accept creates the local replica and imports the key), and the **notes document** — a
+    out-of-band **invite** (`mylore://group-invite#…` link + QR JSON carrying group id, key, epoch
+    and relays; accept creates the local replica, imports the key, saves the relays and adopts the
+    invite's epoch — required after a key rotation), and the **notes document** — a
     `yrs` map of note id → body with a state-vector handshake so only missing updates travel
     (`reading_group_note_sync` returns the peer's diff, encrypted), plus a size/time compaction
     policy (`pending_ops`/`compacted_at` on `group_doc`). A build without the feature exposes the
@@ -442,13 +443,18 @@ has no type column. `delimiter` is the CSV field delimiter, `separator` splits m
     accept a freshly created invite to keep reading — the UI says exactly that, in the removal
     dialog and in a toast.
     **(c) The roster and the shelves ride the sync channel.** A reserved topic (`~state`, never a
-    valid work key) holds two conflict-free maps: `members` (id → display name) and `shelf`
-    (`id NUL work_key` → entry). Each sync announces *this* device's own rows — single-writer per
+    valid work key) holds conflict-free maps: `members` (id → display name), `shelf`
+    (`id NUL work_key` → entry) and the owner-written `revoked` set (id → `""`, MISSION-181). Each
+    sync announces *this* device's own rows — single-writer per
     member, so nothing conflicts — and a received state envelope is projected into
     `group_member`/`group_shelf` (`project_state`), which is what fills the alignment matrix from
-    the wire instead of by hand. The projection only adds or refreshes: membership *revocation* is
-    expressed by the key rotation, not by the document, because two replicas both believing they
-    own the group would otherwise publish conflicting rosters.
+    the wire instead of by hand. The projection only adds or refreshes announced members — with
+    one exception, **revocations** (MISSION-181): a removal records `group_member.removed_at` as a
+    local tombstone *and* the owner's next state announcement writes the member id into a
+    document-owned `revoked` map; `project_state` drops revoked ids (and their shelf rows) and
+    refuses to project their announcements again, so a removed member cannot return from a stale
+    state document. A deliberate re-add by the owner lifts the tombstone and clears the map entry.
+    Cryptographic enforcement stays the key rotation, not the document.
   - **Shipped (MISSION-162): relay resilience.** The transport no longer treats a relay set as one
     publish target. `connect` registers the set with `and_connect` and returns the URLs the pool
     accepted (a rejected URL is logged, not swallowed); `publish` reads `nostr-sdk`'s per-relay

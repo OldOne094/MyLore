@@ -394,6 +394,7 @@ impl ReadingGroupService {
             joined_at: now(),
         };
         member.validate().map_err(AppError::from)?;
+        let new_member_id = member.member_id.clone();
         repo::add_member(
             &self.pool,
             &MemberRecord {
@@ -403,6 +404,14 @@ impl ReadingGroupService {
                 role: member.role.as_str().to_string(),
                 joined_at: member.joined_at,
             },
+        )
+        .await?;
+        // A deliberate re-add lifts any revocation marker the state document
+        // still carries for this member (MISSION-181).
+        crate::application::reading_group_p2p::clear_revocation(
+            &self.pool,
+            group_id,
+            &new_member_id,
         )
         .await?;
         self.view_group(group_id).await
@@ -426,7 +435,7 @@ impl ReadingGroupService {
             return Err(AppError::validation("the group owner cannot be removed"));
         }
         let mut tx = self.pool.begin().await?;
-        repo::remove_member(&mut *tx, group_id, member_id).await?;
+        repo::remove_member(&mut tx, group_id, member_id, &now()).await?;
         repo::bump_epoch(&mut *tx, group_id, &now()).await?;
         tx.commit().await?;
         self.view_group(group_id).await

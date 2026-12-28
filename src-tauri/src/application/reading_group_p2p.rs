@@ -85,11 +85,11 @@ pub struct GroupStateShelfEntry {
 /// What the reserved state document currently holds: who has announced
 /// themselves into the group, and where each of them is in each work.
 ///
-/// Membership *removal* is deliberately not expressed here. Every accepted
-/// invite makes the joiner the owner of its own replica, so two devices would
-/// publish conflicting lists; a removal is enforced by rotating the group key
-/// instead (see `rotate_group_key`), and the entries a removed member already
-/// published stay in the copies they were shared with.
+/// Membership *removal* is expressed too (the document's `revoked` map hides
+/// the member from this view): every accepted invite makes the joiner the owner
+/// of its own replica, so the roster stays self-announced, but the owner's
+/// revocation prevents a removed member from being projected again; the
+/// cryptographic enforcement remains the key rotation (`rotate_group_key`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct GroupStateView {
     pub members: Vec<GroupStateMember>,
@@ -478,40 +478,63 @@ mod imp {
             .try_into()
             .map_err(|_| AppError::validation("invite key has the wrong length"))?;
 
-        // Create the local replica when it isn't already present.
-        if repo::get_group(pool, &payload.group_id).await?.is_none() {
-            let now = chrono::Utc::now().to_rfc3339();
-            // The replica belongs to *this* device's member identity, so the
-            // local owner check (settings/keys are owner-only) recognises us.
-            let member_id = ReadingGroupService::new(pool.clone())
-                .prefs()
-                .await?
-                .member_id;
-            let mut tx = pool.begin().await?;
-            repo::create_group(
-                &mut *tx,
-                &repo::GroupRecord {
-                    id: payload.group_id.clone(),
-                    name: payload.group_name.clone(),
-                    owner_id: member_id.clone(),
-                    epoch: payload.epoch,
-                    created_at: now.clone(),
-                    updated_at: now.clone(),
-                },
+        let now = chrono::Utc::now().to_rfc3339();
+        // Create the local replica when it isn't already present. An existing
+        // replica accepting a fresh invite (the owner rotated the key after a
+        // removal) must adopt the invite's epoch as well as its key: envelopes
+        // it seals later carry the epoch in their AAD, so a stale epoch would
+        // make everything it publishes unreadable (MISSION-181).
+        match repo::get_group(pool, &payload.group_id).await? {
+            None => {
+                // The replica belongs to *this* device's member identity, so the
+                // local owner check (settings/keys are owner-only) recognises us.
+                let member_id = ReadingGroupService::new(pool.clone())
+                    .prefs()
+                    .await?
+                    .member_id;
+                let mut tx = pool.begin().await?;
+                repo::create_group(
+                    &mut *tx,
+                    &repo::GroupRecord {
+                        id: payload.group_id.clone(),
+                        name: payload.group_name.clone(),
+                        owner_id: member_id.clone(),
+                        epoch: payload.epoch,
+                        created_at: now.clone(),
+                        updated_at: now.clone(),
+                    },
+                )
+                .await?;
+                repo::add_member(
+                    &mut *tx,
+                    &repo::MemberRecord {
+                        group_id: payload.group_id.clone(),
+                        member_id,
+                        display_name: "Me".to_string(),
+                        role: "owner".to_string(),
+                        joined_at: now.clone(),
+                    },
+                )
+                .await?;
+                tx.commit().await?;
+            }
+            Some(group) if payload.epoch > group.epoch => {
+                repo::set_epoch(pool, &payload.group_id, payload.epoch, &now).await?;
+                // Queued envelopes were sealed under the old key/epoch and can no
+                // longer be read by the group.
+                repo::clear_outbox(pool, &payload.group_id).await?;
+            }
+            Some(_) => {}
+        }
+        // The invite carries the group's relay set; saving it on accept gives a
+        // joiner a place to sync without typing relays by hand (MISSION-181).
+        if !payload.relays.is_empty() {
+            repo::set_relays(
+                pool,
+                &payload.group_id,
+                &normalize_relays(payload.relays.clone()),
             )
             .await?;
-            repo::add_member(
-                &mut *tx,
-                &repo::MemberRecord {
-                    group_id: payload.group_id.clone(),
-                    member_id,
-                    display_name: "Me".to_string(),
-                    role: "owner".to_string(),
-                    joined_at: now,
-                },
-            )
-            .await?;
-            tx.commit().await?;
         }
         store_key(store, &payload.group_id, &key)?;
         Ok(payload.group_id)
@@ -679,6 +702,7 @@ mod imp {
 
     const STATE_MEMBERS: &str = "members";
     const STATE_SHELF: &str = "shelf";
+    const STATE_REVOKED: &str = "revoked";
 
     #[derive(serde::Serialize, serde::Deserialize)]
     struct ShelfValue {
@@ -695,6 +719,22 @@ mod imp {
     fn set_state_member(doc: &Doc, member_id: &str, display_name: &str) {
         let map = doc.get_or_insert_map(STATE_MEMBERS);
         map.insert(&mut doc.transact_mut(), member_id, display_name);
+    }
+
+    /// Mark a member id as removed in the shared state document. The map is
+    /// owner-written (and additive): a member announcement for a revoked id is
+    /// dropped when the document is projected into the group tables.
+    fn set_state_revoked(doc: &Doc, member_id: &str) {
+        let map = doc.get_or_insert_map(STATE_REVOKED);
+        map.insert(&mut doc.transact_mut(), member_id, "");
+    }
+
+    fn revoked_view(doc: &Doc) -> Vec<String> {
+        let map = doc.get_or_insert_map(STATE_REVOKED);
+        let txn = doc.transact();
+        let mut ids: Vec<String> = map.iter(&txn).map(|(id, _)| id.to_string()).collect();
+        ids.sort();
+        ids
     }
 
     fn set_state_shelf(doc: &Doc, entry: &GroupStateShelfEntry) -> Result<(), AppError> {
@@ -714,12 +754,14 @@ mod imp {
     }
 
     fn state_view(doc: &Doc) -> GroupStateView {
+        let revoked: std::collections::HashSet<String> = revoked_view(doc).into_iter().collect();
         let member_map = doc.get_or_insert_map(STATE_MEMBERS);
         let shelf_map = doc.get_or_insert_map(STATE_SHELF);
         let txn = doc.transact();
 
         let mut members: Vec<GroupStateMember> = member_map
             .iter(&txn)
+            .filter(|(member_id, _)| !revoked.contains(&member_id.to_string()))
             .map(|(member_id, name)| GroupStateMember {
                 member_id: member_id.to_string(),
                 display_name: name.to_string(&txn),
@@ -730,7 +772,11 @@ mod imp {
         let mut shelf: Vec<GroupStateShelfEntry> = shelf_map
             .iter(&txn)
             .filter_map(|(key, value)| {
+                let key = key.to_string();
                 let (member_id, work_key) = key.split_once(KEY_SEP)?;
+                if revoked.contains(member_id) {
+                    return None;
+                }
                 let parsed: ShelfValue = serde_json::from_str(&value.to_string(&txn)).ok()?;
                 Some(GroupStateShelfEntry {
                     member_id: member_id.to_string(),
@@ -782,7 +828,13 @@ mod imp {
         let existing = repo::get_doc(pool, group_id, STATE_TOPIC).await?;
         let doc = open_doc(existing.as_ref().map(|d| d.state.as_slice()).unwrap_or(&[]))?;
         let before = state_view(&doc);
+        let before_revoked = revoked_view(&doc);
 
+        // Removals are announced too: a peer that has not seen the removal
+        // drops the member when it merges this document (MISSION-181).
+        for member_id in repo::removed_member_ids(pool, group_id).await? {
+            set_state_revoked(&doc, &member_id);
+        }
         set_state_member(&doc, &me.member_id, &my_name);
         for row in repo::list_shelf(pool, group_id, Some(&me.member_id)).await? {
             set_state_shelf(
@@ -798,7 +850,7 @@ mod imp {
             )?;
         }
 
-        if state_view(&doc) == before {
+        if state_view(&doc) == before && revoked_view(&doc) == before_revoked {
             return Ok(None);
         }
 
@@ -812,16 +864,20 @@ mod imp {
     /// not known yet becomes a `group_member` row, and their shelf entries become
     /// `group_shelf` rows. Returns the view it applied.
     ///
-    /// It only adds or refreshes — never deletes. Membership revocation is the
-    /// key rotation's job; a member who is gone stays in the history they were
-    /// part of.
+    /// Revoked members are the exception: removals recorded locally or carried
+    /// in the document's `revoked` map are dropped from the local group tables
+    /// (never the local owner), so a stale announcement can never add a removed
+    /// member back (MISSION-181). Cryptographic enforcement stays the key
+    /// rotation's job.
     pub async fn project_state(
         pool: &SqlitePool,
         group_id: &str,
     ) -> Result<GroupStateView, AppError> {
         let existing = repo::get_doc(pool, group_id, STATE_TOPIC).await?;
         let doc = open_doc(existing.as_ref().map(|d| d.state.as_slice()).unwrap_or(&[]))?;
-        let view = state_view(&doc);
+        let mut revoked: std::collections::HashSet<String> =
+            revoked_view(&doc).into_iter().collect();
+        revoked.extend(repo::removed_member_ids(pool, group_id).await?);
 
         let me = ReadingGroupService::new(pool.clone())
             .prefs()
@@ -829,7 +885,28 @@ mod imp {
             .member_id;
         let now = chrono::Utc::now().to_rfc3339();
 
-        for member in &view.members {
+        // A revocation carried by the document removes the member here too, so a
+        // peer learns about a removal on its next state merge. The local owner
+        // row is never touched: on the removed member's own replica its own id
+        // is the owner.
+        for member_id in &revoked {
+            let Some(row) = repo::get_member(pool, group_id, member_id).await? else {
+                continue;
+            };
+            if row.role == "owner" {
+                continue;
+            }
+            let mut conn = pool.acquire().await?;
+            repo::remove_member(&mut conn, group_id, member_id, &now).await?;
+        }
+
+        let view = state_view(&doc);
+        let members: Vec<GroupStateMember> = view
+            .members
+            .into_iter()
+            .filter(|member| !revoked.contains(&member.member_id))
+            .collect();
+        for member in &members {
             match repo::get_member(pool, group_id, &member.member_id).await? {
                 // An announcement never rewrites the local owner's own row.
                 Some(row) if row.role == "owner" => {}
@@ -849,7 +926,12 @@ mod imp {
             }
         }
 
-        for entry in &view.shelf {
+        let shelf: Vec<GroupStateShelfEntry> = view
+            .shelf
+            .into_iter()
+            .filter(|entry| !revoked.contains(&entry.member_id))
+            .collect();
+        for entry in &shelf {
             // My own shelf is written by my own edits; the document carries the
             // other members' rows (single-writer per member).
             if entry.member_id == me {
@@ -871,7 +953,7 @@ mod imp {
             .await?;
         }
 
-        Ok(view)
+        Ok(GroupStateView { members, shelf })
     }
 
     // --------------------------------------------------------------- rotation
@@ -922,6 +1004,30 @@ mod imp {
         }
         rotate_group_key(pool, store, group_id).await?;
         Ok(true)
+    }
+
+    /// Lift a revocation from the shared state document: the owner deliberately
+    /// added the member again (MISSION-181). No state document yet is a no-op.
+    pub async fn clear_revocation(
+        pool: &SqlitePool,
+        group_id: &str,
+        member_id: &str,
+    ) -> Result<(), AppError> {
+        let Some(existing) = repo::get_doc(pool, group_id, STATE_TOPIC).await? else {
+            return Ok(());
+        };
+        let doc = open_doc(existing.state.as_slice())?;
+        let map = doc.get_or_insert_map(STATE_REVOKED);
+        let had = {
+            let txn = doc.transact();
+            map.get(&txn, member_id).is_some()
+        };
+        if !had {
+            return Ok(());
+        }
+        map.remove(&mut doc.transact_mut(), member_id);
+        persist_doc(pool, group_id, STATE_TOPIC, &doc, Some(&existing), 1).await?;
+        Ok(())
     }
 
     /// The group state the membership table implies, for tests and inspection.
@@ -1102,6 +1208,15 @@ mod imp {
         unsupported()
     }
 
+    /// A build without the feature has no shared state document to update.
+    pub async fn clear_revocation(
+        _pool: &SqlitePool,
+        _group_id: &str,
+        _member_id: &str,
+    ) -> Result<(), AppError> {
+        Ok(())
+    }
+
     /// A build without the feature holds no group key, so a removal has nothing
     /// to revoke. This is the one entry point that succeeds rather than rejecting:
     /// member removal must keep working in a local-only build.
@@ -1127,9 +1242,9 @@ mod imp {
 }
 
 pub use imp::{
-    apply_envelope, invite_accept, invite_create, key_status, note_edit, note_state, note_sync,
-    project_state, rotate_after_removal, rotate_group_key, state_announce, state_view_for,
-    topic_of,
+    apply_envelope, clear_revocation, invite_accept, invite_create, key_status, note_edit,
+    note_state, note_sync, project_state, rotate_after_removal, rotate_group_key, state_announce,
+    state_view_for, topic_of,
 };
 
 #[cfg(all(test, feature = "p2p"))]
@@ -1188,6 +1303,218 @@ mod tests {
         assert!(invite_accept(&d.pool, &d.store, &broken).await.is_err());
 
         cleanup_files(&d.path);
+    }
+
+    /// MISSION-181: accepting an invite saves its relays, and re-accepting a
+    /// fresh invite on an existing replica after the owner rotated the key
+    /// adopts the new epoch too — a stale epoch would put the wrong AAD on
+    /// everything the rejoined member seals.
+    #[tokio::test]
+    async fn invite_accept_saves_relays_and_adopts_a_rotated_epoch() {
+        let a = device("rg181_relays_a.db").await;
+        let b = device("rg181_relays_b.db").await;
+        let group = ReadingGroupService::new(a.pool.clone())
+            .create_group("G")
+            .await
+            .expect("group");
+        let invite = invite_create(
+            &a.pool,
+            &a.store,
+            &group.id,
+            vec!["wss://relay.example".into()],
+        )
+        .await
+        .unwrap();
+
+        invite_accept(&b.pool, &b.store, &invite.link)
+            .await
+            .unwrap();
+        assert_eq!(
+            repo::relays(&b.pool, &group.id).await.unwrap(),
+            vec!["wss://relay.example".to_string()],
+            "the joiner adopts the invite's relays"
+        );
+        assert_eq!(
+            repo::get_group(&b.pool, &group.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .epoch,
+            0
+        );
+
+        let rotated = rotate_group_key(&a.pool, &a.store, &group.id)
+            .await
+            .expect("rotate");
+        let fresh = invite_create(
+            &a.pool,
+            &a.store,
+            &group.id,
+            vec!["wss://new-relay.example".into()],
+        )
+        .await
+        .unwrap();
+        assert_eq!(rotated.key_id, Some(fresh.key_id.clone()));
+
+        invite_accept(&b.pool, &b.store, &fresh.link).await.unwrap();
+        let b_group = repo::get_group(&b.pool, &group.id).await.unwrap().unwrap();
+        assert_eq!(b_group.epoch, 1, "the joiner adopts the invite's epoch");
+        assert_eq!(
+            repo::relays(&b.pool, &group.id).await.unwrap(),
+            vec!["wss://new-relay.example".to_string()],
+            "the fresh invite's relays replace the old set"
+        );
+        assert_eq!(
+            key_status(&b.store, &group.id).await.unwrap().key_id,
+            Some(fresh.key_id.clone())
+        );
+
+        // Envelopes B seals from here on are readable by the owner again.
+        let sealed = state_announce(&b.pool, &b.store, &group.id)
+            .await
+            .unwrap()
+            .expect("B announces itself");
+        let envelope =
+            crate::application::reading_group_transport::envelope_bytes(&sealed).unwrap();
+        apply_envelope(&a.pool, &a.store, &group.id, &envelope)
+            .await
+            .expect("A opens the new-epoch envelope");
+
+        cleanup_files(&a.path);
+        cleanup_files(&b.path);
+    }
+
+    /// MISSION-181: a removed member must not come back from the state
+    /// document — neither on the owner's device (a stale announcement still in
+    /// the CRDT map) nor on a peer that merges the owner's revocation.
+    #[tokio::test]
+    async fn a_removed_member_cannot_return_from_the_state_document() {
+        let a = device("rg181_removed_a.db").await;
+        let b = device("rg181_removed_b.db").await;
+        let c = device("rg181_removed_c.db").await;
+        let service_a = ReadingGroupService::new(a.pool.clone());
+        let group = service_a.create_group("G").await.expect("group");
+        let invite = invite_create(
+            &a.pool,
+            &a.store,
+            &group.id,
+            vec!["wss://relay.example".into()],
+        )
+        .await
+        .unwrap();
+        invite_accept(&b.pool, &b.store, &invite.link)
+            .await
+            .unwrap();
+        invite_accept(&c.pool, &c.store, &invite.link)
+            .await
+            .unwrap();
+
+        // B announces itself with a shelf entry; A and C merge it.
+        let service_b = ReadingGroupService::new(b.pool.clone());
+        let member_b = service_b.prefs().await.unwrap().member_id;
+        service_b.set_prefs(true, "B").await.unwrap();
+        service_b
+            .set_shelf_entry(
+                &group.id,
+                &member_b,
+                "anilist:42",
+                "Berserk",
+                "manga",
+                "in_progress",
+                7,
+            )
+            .await
+            .unwrap();
+        let announced = state_announce(&b.pool, &b.store, &group.id)
+            .await
+            .unwrap()
+            .expect("B announces");
+        let envelope =
+            crate::application::reading_group_transport::envelope_bytes(&announced).unwrap();
+        apply_envelope(&a.pool, &a.store, &group.id, &envelope)
+            .await
+            .unwrap();
+        apply_envelope(&c.pool, &c.store, &group.id, &envelope)
+            .await
+            .unwrap();
+        assert!(repo::get_member(&a.pool, &group.id, &member_b)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(repo::get_member(&c.pool, &group.id, &member_b)
+            .await
+            .unwrap()
+            .is_some());
+
+        // The owner removes B and rotates the key.
+        service_a
+            .remove_member(&group.id, &member_b)
+            .await
+            .expect("remove");
+        assert!(rotate_after_removal(&a.pool, &a.store, &group.id)
+            .await
+            .unwrap());
+
+        // Re-projecting the stale document immediately must not resurrect B.
+        let projected = project_state(&a.pool, &group.id).await.unwrap();
+        assert!(
+            projected
+                .members
+                .iter()
+                .all(|member| member.member_id != member_b),
+            "the revoked member stays out"
+        );
+        assert!(repo::get_member(&a.pool, &group.id, &member_b)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(repo::list_shelf(&a.pool, &group.id, None)
+            .await
+            .unwrap()
+            .iter()
+            .all(|row| row.member_id != member_b));
+
+        // A announces the revocation; C rejoins with a fresh invite (adopting
+        // the new key/epoch) and merges the state.
+        let announced = state_announce(&a.pool, &a.store, &group.id)
+            .await
+            .unwrap()
+            .expect("owner announces the revocation");
+        let envelope =
+            crate::application::reading_group_transport::envelope_bytes(&announced).unwrap();
+        let fresh = invite_create(
+            &a.pool,
+            &a.store,
+            &group.id,
+            vec!["wss://relay.example".into()],
+        )
+        .await
+        .unwrap();
+        invite_accept(&c.pool, &c.store, &fresh.link).await.unwrap();
+        apply_envelope(&c.pool, &c.store, &group.id, &envelope)
+            .await
+            .expect("C merges the new-epoch state");
+
+        assert!(
+            repo::get_member(&c.pool, &group.id, &member_b)
+                .await
+                .unwrap()
+                .is_none(),
+            "the peer drops the removed member"
+        );
+        assert!(repo::list_shelf(&c.pool, &group.id, None)
+            .await
+            .unwrap()
+            .iter()
+            .all(|row| row.member_id != member_b));
+        assert!(repo::removed_member_ids(&c.pool, &group.id)
+            .await
+            .unwrap()
+            .contains(&member_b));
+
+        cleanup_files(&a.path);
+        cleanup_files(&b.path);
+        cleanup_files(&c.path);
     }
 
     #[tokio::test]

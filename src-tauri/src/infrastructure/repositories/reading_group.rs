@@ -169,6 +169,26 @@ where
     Ok(epoch)
 }
 
+/// Set the group's epoch to an absolute value: a device accepting a fresh
+/// invite after a key rotation adopts the owner's epoch (MISSION-181).
+pub async fn set_epoch<'e, E>(
+    executor: E,
+    id: &str,
+    epoch: i64,
+    updated_at: &str,
+) -> Result<(), AppError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    sqlx::query("UPDATE reading_group SET epoch = ?, updated_at = ? WHERE id = ?")
+        .bind(epoch)
+        .bind(updated_at)
+        .bind(id)
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
 // --------------------------------------------------------------- members
 
 pub async fn list_members(
@@ -177,7 +197,7 @@ pub async fn list_members(
 ) -> Result<Vec<MemberRecord>, AppError> {
     let rows = sqlx::query(
         "SELECT group_id, member_id, display_name, role, joined_at FROM group_member
-         WHERE group_id = ? ORDER BY role, display_name, member_id",
+         WHERE group_id = ? AND removed_at IS NULL ORDER BY role, display_name, member_id",
     )
     .bind(group_id)
     .fetch_all(pool)
@@ -192,7 +212,7 @@ pub async fn get_member(
 ) -> Result<Option<MemberRecord>, AppError> {
     let row = sqlx::query(
         "SELECT group_id, member_id, display_name, role, joined_at FROM group_member
-         WHERE group_id = ? AND member_id = ?",
+         WHERE group_id = ? AND member_id = ? AND removed_at IS NULL",
     )
     .bind(group_id)
     .bind(member_id)
@@ -205,12 +225,15 @@ pub async fn add_member<'e, E>(executor: E, m: &MemberRecord) -> Result<(), AppE
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
+    // A deliberate add (the owner re-adding a member, or a fresh replica's
+    // owner row) also lifts an earlier removal.
     sqlx::query(
         "INSERT INTO group_member (group_id, member_id, display_name, role, joined_at)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(group_id, member_id) DO UPDATE SET
            display_name = excluded.display_name,
-           role = excluded.role",
+           role = excluded.role,
+           removed_at = NULL",
     )
     .bind(&m.group_id)
     .bind(&m.member_id)
@@ -222,20 +245,44 @@ where
     Ok(())
 }
 
-pub async fn remove_member<'e, E>(
-    executor: E,
+/// Soft-delete a member (a tombstone so a stale state-document announcement
+/// cannot add them back) and drop their shelf rows. MISSION-181.
+pub async fn remove_member(
+    executor: &mut sqlx::SqliteConnection,
     group_id: &str,
     member_id: &str,
-) -> Result<(), AppError>
-where
-    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
-{
-    sqlx::query("DELETE FROM group_member WHERE group_id = ? AND member_id = ?")
+    removed_at: &str,
+) -> Result<(), AppError> {
+    sqlx::query("DELETE FROM group_shelf WHERE group_id = ? AND member_id = ?")
         .bind(group_id)
         .bind(member_id)
-        .execute(executor)
+        .execute(&mut *executor)
         .await?;
+    sqlx::query(
+        "UPDATE group_member SET removed_at = ?
+         WHERE group_id = ? AND member_id = ? AND removed_at IS NULL",
+    )
+    .bind(removed_at)
+    .bind(group_id)
+    .bind(member_id)
+    .execute(&mut *executor)
+    .await?;
     Ok(())
+}
+
+/// Member ids this group removed (their announcements must never re-add them).
+pub async fn removed_member_ids(
+    pool: &SqlitePool,
+    group_id: &str,
+) -> Result<Vec<String>, AppError> {
+    let rows = sqlx::query_as::<_, (String,)>(
+        "SELECT member_id FROM group_member
+         WHERE group_id = ? AND removed_at IS NOT NULL ORDER BY member_id",
+    )
+    .bind(group_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(id,)| id).collect())
 }
 
 // ----------------------------------------------------------------- shelf
