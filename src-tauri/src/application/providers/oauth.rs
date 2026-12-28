@@ -286,7 +286,7 @@ pub fn start(app: AppHandle, settings: Arc<ProviderSettingsService>) -> Result<(
 /// failure is reported to the caller (which routes it to the OAuth event)
 /// instead of panicking the worker thread (MISSION-141).
 fn futures_block_on<F: std::future::Future>(future: F) -> Result<F::Output, String> {
-    let mut pinned = Box::pin(future);
+    let mut pinned = std::pin::pin!(future);
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => Ok(handle.block_on(pinned.as_mut())),
         Err(_) => {

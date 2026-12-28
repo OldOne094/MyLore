@@ -144,7 +144,7 @@ fn bump<T: Copy + Eq>(counts: &mut [(T, u64)], value: T) {
 }
 
 fn mean(sum: u64, count: u64) -> Option<f64> {
-    (count > 0).then(|| sum as f64 / count as f64)
+    (count > 0).then_some(sum as f64 / count as f64)
 }
 
 #[cfg(test)]

@@ -163,7 +163,7 @@ mod tests {
         limiter.acquire().await;
         assert_eq!(t0.elapsed(), Duration::ZERO, "first is immediate");
 
-        let mut pending = Box::pin(limiter.acquire());
+        let mut pending = std::pin::pin!(limiter.acquire());
         assert!(
             poll_once(pending.as_mut()).is_pending(),
             "second acquire registered a sleep"
