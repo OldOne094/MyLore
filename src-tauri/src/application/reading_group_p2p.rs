@@ -761,7 +761,7 @@ mod imp {
 
         let mut members: Vec<GroupStateMember> = member_map
             .iter(&txn)
-            .filter(|(member_id, _)| !revoked.contains(&member_id.to_string()))
+            .filter(|(member_id, _)| !revoked.contains(*member_id))
             .map(|(member_id, name)| GroupStateMember {
                 member_id: member_id.to_string(),
                 display_name: name.to_string(&txn),
