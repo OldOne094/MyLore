@@ -5,7 +5,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { tracking_get, tracking_set_auto_track, tracking_set_status } from "@/api";
-import { invalidateLibrary, queryKeys } from "@/api";
+import { queryKeys } from "@/api";
 
 /** Read the tracking row for one media (`null` when untracked). */
 export function useTrackingQuery(mediaId: string) {
@@ -24,7 +24,7 @@ export function useSetStatus() {
       tracking_set_status({ mediaId: mediaId, coreStatus: coreStatus }),
     onSuccess: (view) => {
       queryClient.setQueryData(queryKeys.tracking.detail(view.media_id), view);
-      void invalidateLibrary(queryClient);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all() });
     },
   });
 }
@@ -38,7 +38,7 @@ export function useSetAutoTrack() {
       tracking_set_auto_track({ mediaId: mediaId, autoTrack: autoTrack }),
     onSuccess: (view) => {
       queryClient.setQueryData(queryKeys.tracking.detail(view.media_id), view);
-      void invalidateLibrary(queryClient);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all() });
     },
   });
 }

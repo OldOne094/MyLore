@@ -100,7 +100,10 @@ and seasonal charts, not a shipped feature (MISSION-147). Enrichment is an *appl
   claims to enrich nodes) — spec §44.
 - `ProviderCoordinator` handles: routing search queries to all enabled providers for the target
   contentType, rate-limit scheduling, exponential backoff + jitter on 429/5xx, timeouts,
-  cancellation tokens, and error mapping into domain errors.
+  cancellation tokens, and error mapping into domain errors. The `search_all` fan-out enforces an
+  overall deadline (`SEARCH_DEADLINE`, 6 s): a straggler is aborted and reported as timed out while
+  the answering providers' hits still return, so one slow/unreachable provider never holds the
+  Discover page in a loading state (MISSION-183).
 - **Normalization layer:** each adapter maps provider JSON → unified `MediaMeta`/`NodeTree`.
   Domain never sees provider shapes (spec §6). New provider = new adapter crate module, no
   redesign.
@@ -136,6 +139,9 @@ are listed as research only — see `API_PROVIDERS.md §16`; none has a mission.
 - **External:** `ProviderCoordinator.searchAll()` runs providers in parallel (bounded), results
   normalized, passed through `IdentityService` to tag results as *"already in library"* /
   *"duplicate candidate"* before display. Combined result model: `{ local: [], external: [] }`.
+  The fan-out is bounded by an overall deadline (6 s): results from providers that answered are
+  returned immediately and providers that did not answer appear in `failures` as timed out
+  (`MISSION-183`).
 - Adding an external result → **Import flow**, never a raw insert (dedup, §3 `DOMAIN_MODEL.md`).
 
 ## 6. Import / Export pipelines
@@ -321,7 +327,11 @@ has no type column. `delimiter` is the CSV field delimiter, `separator` splits m
   (`domain/stats.rs`) to the DB: `tracking_repo::tracked_media` (tracking JOIN media LEFT JOIN review —
   one row per tracked title carrying status, content type, rating, favorite, release year) plus
   `tracking_repo::progress_stats` (batched aggregates over countable node kinds; book chapters are
-  weighed by page count and consumed episode minutes are summed into `consumed_hours`). Stats are
+  weighed by page count and consumed episode minutes are summed into `consumed_hours`). Node-level
+  durations win when present; when a movie/series has no per-node durations, `tracked_media` also
+  carries the media's `duration_min`/`ep_count`/`current_position` and the service falls back to
+  media-level watch time (film runtime, episode length × consumed episodes/position), so completed
+  films and series count instead of reading 0 (MISSION-183). Stats are
   **real-data-only** — no `with_estimate` node-tree totals enter the picture. The `StatsView` DTO
   ships counts + distributions (keys are the enum strings reused for `coreStatus.*` / `contentType.*`
   i18n) over `stats_summary`; the Stats page renders seven tabular-numbers cards and four
