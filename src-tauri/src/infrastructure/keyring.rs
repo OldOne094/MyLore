@@ -1,13 +1,16 @@
 //! Secret storage for provider API keys and the database passphrase
-//! (MISSION-063, hardened MISSION-098/112).
+//! (MISSION-063, hardened MISSION-098/112/168).
 //!
 //! `SecretStore` is the port; the production implementation is
 //! `FileSecretStore`, which persists a JSON map inside the app's data directory
 //! (`api_keys.json`). On Windows every value is sealed with DPAPI, so the file
-//! is useless to another Windows account or on another PC; elsewhere the values
-//! are plaintext in a file only the owner can read. The Windows Credential
-//! Manager was tried and retired: CredWrite succeeds but CredRead returns
-//! NOT_FOUND on some configurations. `InMemoryKeyring` backs tests.
+//! is useless to another Windows account or on another PC. On macOS/Linux a
+//! value is kept in the OS secret service (Keychain via `security`, Secret
+//! Service via `secret-tool`) when one is reachable and the file only holds an
+//! `osvault:` marker; when no OS service is available the value falls back to
+//! plaintext in the owner-only file. Writes are atomic (temp + rename) and a
+//! file that could not be read is never overwritten. `InMemoryKeyring` backs
+//! tests.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -26,8 +29,118 @@ pub trait SecretStore: Send + Sync {
 }
 
 /// Marks a value sealed for the current Windows account; anything else in the
-/// file is a plaintext value written by an older version.
+/// file is either plaintext (older version or a platform without an OS
+/// service) or a `VAULTED` marker.
 const SEALED: &str = "dpapi:";
+/// Marks a value living in the OS secret service (macOS Keychain / Linux
+/// Secret Service); the file holds only this marker, never the secret.
+const VAULTED: &str = "osvault:";
+
+fn account_for(path: &std::path::Path, user: &str) -> String {
+    // The on-disk path scopes OS-vault entries to this installation, so two
+    // separate stores (e.g. tests) never read each other's entries.
+    format!("{}:{user}", path.display())
+}
+
+/// macOS Keychain (`security`) and Linux Secret Service (`secret-tool`).
+/// `cfg!` chooses the command at runtime so the module compiles (and is
+/// type-checked) on every host; it is only called on non-Windows platforms.
+#[cfg_attr(windows, allow(dead_code))]
+mod vault {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    const SERVICE: &str = "com.mylore.app.secrets";
+
+    pub fn store(account: &str, secret: &str) -> Result<(), String> {
+        if cfg!(target_os = "macos") {
+            let status = Command::new("security")
+                .args([
+                    "add-generic-password",
+                    "-U",
+                    "-s",
+                    SERVICE,
+                    "-a",
+                    account,
+                    "-w",
+                    secret,
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map_err(|e| format!("macOS Keychain unavailable: {e}"))?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("macOS Keychain rejected the item ({status})"))
+            }
+        } else {
+            let mut child = Command::new("secret-tool")
+                .args([
+                    "store",
+                    "--label",
+                    "MyLore secret",
+                    "service",
+                    SERVICE,
+                    "account",
+                    account,
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("Linux Secret Service unavailable: {e}"))?;
+            child
+                .stdin
+                .take()
+                .ok_or_else(|| "secret-tool stdin closed".to_string())?
+                .write_all(secret.as_bytes())
+                .map_err(|e| e.to_string())?;
+            let status = child.wait().map_err(|e| e.to_string())?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("Linux Secret Service rejected the item ({status})"))
+            }
+        }
+    }
+
+    pub fn lookup(account: &str) -> Result<String, String> {
+        let output = if cfg!(target_os = "macos") {
+            Command::new("security")
+                .args(["find-generic-password", "-s", SERVICE, "-a", account, "-w"])
+                .output()
+                .map_err(|e| format!("macOS Keychain unavailable: {e}"))?
+        } else {
+            Command::new("secret-tool")
+                .args(["lookup", "service", SERVICE, "account", account])
+                .output()
+                .map_err(|e| format!("Linux Secret Service unavailable: {e}"))?
+        };
+        if !output.status.success() {
+            return Err("the saved secret is not in the OS keychain".to_string());
+        }
+        let text = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
+        Ok(text.trim_end_matches(['\r', '\n']).to_string())
+    }
+
+    pub fn clear(account: &str) {
+        if cfg!(target_os = "macos") {
+            let _ = Command::new("security")
+                .args(["delete-generic-password", "-s", SERVICE, "-a", account])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        } else {
+            let _ = Command::new("secret-tool")
+                .args(["clear", "service", SERVICE, "account", account])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
 
 #[cfg(windows)]
 mod seal {
@@ -80,25 +193,64 @@ mod seal {
         }
     }
 
-    pub fn protect(secret: &str) -> Result<String, String> {
-        let sealed = call(secret.as_bytes(), true)?;
-        Ok(format!("{}{}", super::SEALED, STANDARD.encode(sealed)))
+    fn protect(secret: &str) -> Result<String, String> {
+        Ok(STANDARD.encode(call(secret.as_bytes(), true)?))
     }
 
-    pub fn reveal(sealed: &str) -> Result<String, String> {
+    fn reveal(sealed: &str) -> Result<String, String> {
         let bytes = STANDARD.decode(sealed).map_err(|e| e.to_string())?;
         String::from_utf8(call(&bytes, false)?).map_err(|e| e.to_string())
     }
+
+    /// Seal `secret` for the current Windows account (DPAPI).
+    pub fn seal_value(_account: &str, secret: &str) -> Result<String, String> {
+        Ok(format!("{}{}", super::SEALED, protect(secret)?))
+    }
+
+    /// Open a stored value: DPAPI-sealed or legacy plaintext.
+    pub fn open_value(_account: &str, stored: &str) -> Result<String, String> {
+        match stored.strip_prefix(super::SEALED) {
+            Some(sealed) => reveal(sealed),
+            None => Ok(stored.to_string()),
+        }
+    }
+
+    pub fn forget(_account: &str, _stored: &str) {}
 }
 
 #[cfg(not(windows))]
 mod seal {
-    pub fn protect(secret: &str) -> Result<String, String> {
-        Ok(secret.to_string())
+    use super::{vault, SEALED, VAULTED};
+
+    /// Store in the OS secret service when reachable; otherwise fall back to
+    /// plaintext in the file so the app keeps working without a service.
+    pub fn seal_value(account: &str, secret: &str) -> Result<String, String> {
+        match vault::store(account, secret) {
+            Ok(()) => Ok(VAULTED.to_string()),
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "OS secret service unavailable; saving the key in the file only"
+                );
+                Ok(secret.to_string())
+            }
+        }
     }
 
-    pub fn reveal(_sealed: &str) -> Result<String, String> {
-        Err("this key was saved on a Windows PC; enter it again".to_string())
+    pub fn open_value(account: &str, stored: &str) -> Result<String, String> {
+        if stored == VAULTED {
+            vault::lookup(account)
+        } else if stored.starts_with(SEALED) {
+            Err("this key was saved on a Windows PC; enter it again".to_string())
+        } else {
+            Ok(stored.to_string())
+        }
+    }
+
+    pub fn forget(account: &str, stored: &str) {
+        if stored == VAULTED {
+            vault::clear(account);
+        }
     }
 }
 
@@ -133,17 +285,23 @@ impl FileSecretStore {
             }
         };
 
-        // Seal what an older version left in plaintext.
+        // Protect what an older version left in plaintext (DPAPI on Windows;
+        // OS secret service on macOS/Linux when reachable — otherwise the value
+        // stays in the file as the fallback).
         let mut migrated = false;
-        if cfg!(windows) {
-            for value in inner.values_mut().filter(|v| !v.starts_with(SEALED)) {
-                match seal::protect(value) {
-                    Ok(sealed) => {
-                        *value = sealed;
+        for (user, value) in inner.iter_mut() {
+            if value.starts_with(SEALED) || value.starts_with(VAULTED) {
+                continue;
+            }
+            let account = account_for(&path, user);
+            match seal::seal_value(&account, value.as_str()) {
+                Ok(stored) => {
+                    if stored != *value {
+                        *value = stored;
                         migrated = true;
                     }
-                    Err(error) => tracing::warn!(%error, "could not protect a saved key"),
                 }
+                Err(error) => tracing::warn!(%error, "could not protect a saved key"),
             }
         }
         let store = Self {
@@ -159,10 +317,15 @@ impl FileSecretStore {
         store
     }
 
-    fn flush(&self, map: &HashMap<String, String>) -> Result<(), String> {
-        if let Some(reason) = &self.unreadable {
-            return Err(format!("the saved keys file cannot be read: {reason}"));
+    fn ensure_writable(&self) -> Result<(), String> {
+        match &self.unreadable {
+            Some(reason) => Err(format!("the saved keys file cannot be read: {reason}")),
+            None => Ok(()),
         }
+    }
+
+    fn flush(&self, map: &HashMap<String, String>) -> Result<(), String> {
+        self.ensure_writable()?;
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -188,28 +351,35 @@ impl SecretStore for FileSecretStore {
             .map_err(|_| "secret store lock poisoned".to_string())?;
         match inner.get(user) {
             None => Ok(None),
-            Some(value) => match value.strip_prefix(SEALED) {
-                Some(sealed) => seal::reveal(sealed).map(Some),
-                None => Ok(Some(value.clone())),
-            },
+            Some(value) => {
+                let account = account_for(&self.path, user);
+                seal::open_value(&account, value).map(Some)
+            }
         }
     }
 
     fn set(&self, user: &str, secret: &str) -> Result<(), String> {
+        self.ensure_writable()?;
         let mut inner = self
             .inner
             .lock()
             .map_err(|_| "secret store lock poisoned".to_string())?;
-        inner.insert(user.into(), seal::protect(secret)?);
+        let account = account_for(&self.path, user);
+        let stored = seal::seal_value(&account, secret)?;
+        inner.insert(user.into(), stored);
         self.flush(&inner)
     }
 
     fn delete(&self, user: &str) -> Result<(), String> {
+        self.ensure_writable()?;
         let mut inner = self
             .inner
             .lock()
             .map_err(|_| "secret store lock poisoned".to_string())?;
-        inner.remove(user);
+        if let Some(old) = inner.remove(user) {
+            let account = account_for(&self.path, user);
+            seal::forget(&account, &old);
+        }
         self.flush(&inner)
     }
 }
@@ -408,5 +578,85 @@ mod tests {
             store.delete("tmdb").is_err(),
             "delete on a poisoned store returns an error"
         );
+    }
+
+    /// MISSION-168: values round-trip through whichever protection the host
+    /// offers (DPAPI on Windows, the OS vault on macOS/Linux when reachable,
+    /// plaintext fallback otherwise).
+    #[test]
+    fn values_survive_a_reload_through_the_secret_store() {
+        let path = temp_store_file("reload.json");
+        let _ = std::fs::remove_file(&path);
+        let store = FileSecretStore::load(path.clone());
+        store
+            .set("db.encryption", "correct horse battery staple")
+            .unwrap();
+        assert_eq!(
+            store.get("db.encryption").unwrap().as_deref(),
+            Some("correct horse battery staple")
+        );
+
+        let reloaded = FileSecretStore::load(path.clone());
+        assert_eq!(
+            reloaded.get("db.encryption").unwrap().as_deref(),
+            Some("correct horse battery staple")
+        );
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// MISSION-168: the flush writes beside the target and renames it into
+    /// place, leaving no partial file behind.
+    #[test]
+    fn flush_leaves_no_partial_file() {
+        let path = temp_store_file("atomic.json");
+        let _ = std::fs::remove_file(&path);
+        let store = FileSecretStore::load(path.clone());
+        store.set("tmdb", "key").unwrap();
+        assert!(
+            !path.with_extension("json.partial").exists(),
+            "the temp file is renamed into place"
+        );
+        assert!(path.exists());
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// MISSION-168: a path that exists but cannot be read is never overwritten —
+    /// writing would silently replace keys we never saw.
+    #[test]
+    fn a_reading_error_refuses_writes_and_keeps_the_path() {
+        let path = temp_store_file("unreadable.json");
+        let _ = std::fs::remove_file(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        let marker = path.join("keep.txt");
+        std::fs::write(&marker, "keep").unwrap();
+
+        let store = FileSecretStore::load(path.clone());
+        let error = store
+            .set("tmdb", "new-secret")
+            .expect_err("write must be refused");
+        assert!(
+            error.contains("cannot be read"),
+            "the error explains why: {error}"
+        );
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "keep");
+        assert!(path.is_dir(), "the unreadable path is untouched");
+        std::fs::remove_dir_all(&path).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn writing_a_key_seals_the_file_value_and_the_db_passphrase_too() {
+        let path = temp_store_file("sealed-write.json");
+        let _ = std::fs::remove_file(&path);
+        let store = FileSecretStore::load(path.clone());
+        store.set("db.encryption", "db-passphrase").unwrap();
+        store.set("tmdb", "tmdb-key").unwrap();
+
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert!(!on_disk.contains("db-passphrase"));
+        assert!(!on_disk.contains("tmdb-key"));
+        assert!(on_disk.contains("dpapi:"));
+        assert_eq!(store.get("tmdb").unwrap().as_deref(), Some("tmdb-key"));
+        std::fs::remove_file(&path).ok();
     }
 }

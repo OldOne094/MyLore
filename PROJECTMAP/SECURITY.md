@@ -9,8 +9,8 @@ structural, never hopeful.
 | Credential | Class | Storage | In git? |
 |---|---|---|---|
 | AniList **OAuth client secret** | App identity — public-knowledge for desktop apps (RFC 8252 §8.4) | `{app_data_dir}/anilist.client-secret` (one line) or `ANILIST_CLIENT_SECRET` env. Never in source. | ❌ never |
-| User **access tokens** (AniList etc.) | User data — highly sensitive | OS-level secret pipeline (`FileSecretStore` under the app-data dir / keyring). Never sent to the frontend, never logged. | ❌ never |
-| `MYLORE_DB_KEY` (optional at-rest passphrase) | Unlocks the whole library | Provided via environment at launch; never persisted, never logged. Lose it = lose the data. | ❌ never (env only) |
+| User **access tokens** (AniList etc.) | User data — highly sensitive | `FileSecretStore` JSON map at `{app_data_dir}/api_keys.json`. On Windows every value is sealed with DPAPI (`CryptProtectData`) for the current Windows account; on macOS/Linux the value is kept in the OS secret service (Keychain / Secret Service via `security` / `secret-tool`) when reachable and the file holds only an `osvault:` marker — falling back to the owner-only file when no service exists. Never sent to the frontend, never logged. | ❌ never |
+| Database passphrase (`db.encryption`, optional at-rest encryption) | Unlocks the whole library | `MYLORE_DB_KEY` env at launch takes precedence (never logged); otherwise the passphrase saved from Settings lives in the same `FileSecretStore` (`db.encryption` entry — DPAPI-sealed on Windows, OS vault elsewhere). Lose it = lose the data. | ❌ never |
 | TMDB / Google Books keys | Per-user, user-entered in Settings | Same secret pipeline as above | ❌ never |
 
 ## 2. The rules (enforced)
@@ -23,6 +23,11 @@ structural, never hopeful.
    `has_key`, never the value.
 4. Logs must never carry tokens or secrets; coordinator/bridge logs carry
    lengths and booleans only.
+5. **The secret file is never half-written or overwritten blind.** Flushes go
+   to a `.json.partial` sibling and are renamed into place (`0600` on Unix); a
+   damaged file is moved aside as `*.corrupt.json`; and if an existing file
+   could not be read, every write is refused instead of replacing keys the
+   store never saw (`infrastructure/keyring.rs` tests).
 
 ## 3. Why the client secret being public is acceptable — and still rotated
 
