@@ -28,6 +28,12 @@ use crate::domain::provider::Provider;
 use super::config::ProviderConfig;
 use super::rate_limiter::RateLimiter;
 
+/// Overall budget for one `search_all` fan-out. A straggler (for example the
+/// interactive webview-bridge provider with no page open) is reported as timed
+/// out and the fast providers' hits still come back, instead of the UI waiting
+/// through its per-attempt timeout and every retry ("All types" searches).
+pub const SEARCH_DEADLINE: Duration = Duration::from_secs(6);
+
 /// Cooperative cancellation: a shared, cloneable flag that downstream calls
 /// poll. Any clone can cancel all clones. Implemented with
 /// `tokio::sync::Notify` (no `tokio-util`); a missed notify is harmless because
@@ -298,12 +304,27 @@ impl ProviderCoordinator {
 
     /// Search every enabled provider that can serve `content_type` (empty set =
     /// domain-agnostic) in parallel. Returns partial hits + per-provider
-    /// failures; never aborts the whole search because one provider errored.
+    /// failures; never aborts the whole search because one provider errored, and
+    /// stops waiting after [`SEARCH_DEADLINE`] so one hung provider cannot keep
+    /// the UI "searching" forever.
     pub async fn search_all(
         &self,
         query: &str,
         content_type: Option<ContentType>,
         token: &CancellationToken,
+    ) -> SearchOutcome {
+        self.search_all_under(query, content_type, token, SEARCH_DEADLINE)
+            .await
+    }
+
+    /// [`search_all`](Self::search_all) with an explicit overall deadline (tests
+    /// drive it deterministically with paused time).
+    async fn search_all_under(
+        &self,
+        query: &str,
+        content_type: Option<ContentType>,
+        token: &CancellationToken,
+        deadline: Duration,
     ) -> SearchOutcome {
         let targets: Vec<(usize, &ProviderEntry)> = self
             .entries
@@ -318,6 +339,7 @@ impl ProviderCoordinator {
             return SearchOutcome { hits, failures };
         }
 
+        let target_indices: Vec<usize> = targets.iter().map(|(idx, _)| *idx).collect();
         let mut set: JoinSet<(usize, Result<Vec<ProviderCandidate>, ProviderError>)> =
             JoinSet::new();
         for (idx, entry) in targets {
@@ -340,16 +362,38 @@ impl ProviderCoordinator {
 
         let mut results: Vec<Option<Result<Vec<ProviderCandidate>, ProviderError>>> =
             vec![None; self.entries.len()];
-        while let Some(joined) = set.join_next().await {
-            match joined {
-                Ok((idx, result)) => results[idx] = Some(result),
-                Err(join_err) => failures.push(SearchFailure {
-                    provider: "unknown".to_string(),
-                    error: ProviderError::Transport {
+        let expires = tokio::time::Instant::now() + deadline;
+        loop {
+            match tokio::time::timeout_at(expires, set.join_next()).await {
+                Ok(Some(joined)) => match joined {
+                    Ok((idx, result)) => results[idx] = Some(result),
+                    Err(join_err) => failures.push(SearchFailure {
                         provider: "unknown".to_string(),
-                        message: format!("task failed: {join_err}"),
+                        error: ProviderError::Transport {
+                            provider: "unknown".to_string(),
+                            message: format!("task failed: {join_err}"),
+                        },
+                    }),
+                },
+                Ok(None) => break,
+                Err(_) => {
+                    // Budget elapsed: stop waiting on stragglers (dropping the
+                    // set aborts them) and report them as timed out below.
+                    set.abort_all();
+                    break;
+                }
+            }
+        }
+        drop(set);
+
+        for idx in target_indices {
+            if results[idx].is_none() {
+                failures.push(SearchFailure {
+                    provider: self.entries[idx].config.id.clone(),
+                    error: ProviderError::Timeout {
+                        provider: self.entries[idx].config.id.clone(),
                     },
-                }),
+                });
             }
         }
 
@@ -1076,6 +1120,50 @@ mod tests {
         assert_eq!(outcome.hits.len(), 1);
         assert_eq!(outcome.hits[0].provider, "openlibrary");
         assert!(outcome.failures.is_empty());
+    }
+
+    /// A straggler must not hold the fan-out hostage: when the overall search
+    /// budget elapses, answering providers' hits are returned and the silent
+    /// ones are reported as timed out ("All types" used to wait through the
+    /// slowest provider's per-attempt timeout and every retry).
+    #[tokio::test(start_paused = true)]
+    async fn search_all_returns_partial_results_when_the_deadline_expires() {
+        let fast = FakeProvider::make(
+            "anilist",
+            ProviderCapabilities {
+                search: true,
+                ..Default::default()
+            },
+            Behavior::Ok(hits(1)),
+        );
+        let slow = FakeProvider::make(
+            "novelupdates",
+            ProviderCapabilities {
+                search: true,
+                ..Default::default()
+            },
+            Behavior::Hang,
+        );
+        let c = coord(vec![
+            (base_config("anilist"), fast),
+            (base_config("novelupdates"), slow),
+        ]);
+        let token = c.token();
+        let outcome = c
+            .search_all_under("x", None, &token, Duration::from_millis(250))
+            .await;
+        assert_eq!(
+            outcome.hits.len(),
+            1,
+            "the answering provider keeps its hit"
+        );
+        assert_eq!(outcome.hits[0].provider, "anilist");
+        assert_eq!(outcome.failures.len(), 1, "the straggler is not awaited");
+        assert_eq!(outcome.failures[0].provider, "novelupdates");
+        assert!(matches!(
+            outcome.failures[0].error,
+            ProviderError::Timeout { .. }
+        ));
     }
 
     #[test]

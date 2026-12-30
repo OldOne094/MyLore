@@ -564,14 +564,23 @@ pub struct TrackedMediaRow {
     pub rating: Option<i64>,
     pub favorite: bool,
     pub release_year: Option<i64>,
+    /// Media-level runtime / episode length (minutes) used as the watch-time
+    /// fallback when the node tree carries no durations (MISSION-183).
+    pub duration_min: Option<i64>,
+    /// Known total episode count for a completed series without nodes.
+    pub ep_count: Option<i64>,
+    /// Plain "episode N" progress for a media with no node tree.
+    pub current_position: Option<i64>,
 }
 
-/// All tracked media joined with their review columns (rating + favorite) and
-/// release year, for the whole-library statistics computation.
+/// All tracked media joined with their review columns (rating + favorite),
+/// release year, runtime and current position, for the whole-library statistics
+/// computation.
 pub async fn tracked_media(pool: &SqlitePool) -> Result<Vec<TrackedMediaRow>, AppError> {
     let rows = sqlx::query(
         "SELECT m.id, m.content_type, t.core_status, r.rating, \
-         COALESCE(r.favorite, 0) AS favorite, m.release_year \
+         COALESCE(r.favorite, 0) AS favorite, m.release_year, \
+         m.duration_min, m.ep_count, t.current_position \
          FROM tracking t \
          JOIN media m ON m.id = t.media_id \
          LEFT JOIN review r ON r.media_id = m.id",
@@ -587,6 +596,9 @@ pub async fn tracked_media(pool: &SqlitePool) -> Result<Vec<TrackedMediaRow>, Ap
             rating: row.get(3),
             favorite: row.get::<i64, _>(4) != 0,
             release_year: row.get(5),
+            duration_min: row.get(6),
+            ep_count: row.get(7),
+            current_position: row.get(8),
         })
         .collect())
 }

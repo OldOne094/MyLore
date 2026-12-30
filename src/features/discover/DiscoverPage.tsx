@@ -1,12 +1,20 @@
-import { ArrowUpRight, Compass, Search, SearchX } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  CheckCircle2,
+  Compass,
+  LoaderCircle,
+  Search,
+  SearchX,
+} from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { Badge, Button, EmptyState, Skeleton } from "@/components/ui";
-import { useToast } from "@/components/ui";
+import { Badge, Button, EmptyState, Skeleton, useToast } from "@/components/ui";
 import { MediaRow } from "@/features/library/MediaRow";
 import { CONTENT_TYPES, unsupportedContentTypes } from "@/features/library/contentTypes";
 import { useProvidersQuery } from "@/features/settings/providers";
+import type { ExternalHit } from "@/api";
 import { useDiscoverSearchQuery, useImportProvider } from "./api";
 import { ExternalHitDetailDialog } from "./ExternalHitDetailDialog";
 
@@ -23,17 +31,22 @@ const IDENTITY_VARIANT: Record<string, "accent" | "neutral" | "planned"> = {
 
 function DiscoverSkeleton() {
   return (
-    <div role="status" aria-busy="true" className="space-y-6">
-      {Array.from({ length: 3 }, (_, group) => (
-        <div key={group}>
-          <Skeleton className="mb-2 h-4 w-40" />
-          {Array.from({ length: 2 }, (_, row) => (
-            <div key={row} className="mb-2 flex items-center gap-3 rounded-md px-3 py-2">
-              <Skeleton className="size-10" />
-              <Skeleton className="h-4 flex-1" />
-              <Skeleton className="h-3 w-24" />
-            </div>
-          ))}
+    <div
+      role="status"
+      aria-busy="true"
+      className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+    >
+      {Array.from({ length: 8 }, (_, index) => (
+        <div
+          key={index}
+          className="overflow-hidden rounded-lg border border-border-subtle bg-bg-surface shadow-sm"
+        >
+          <Skeleton className="aspect-[2/3] w-full rounded-none" />
+          <div className="flex flex-col gap-2 p-3">
+            <Skeleton className="h-4 w-4/5" />
+            <Skeleton className="h-3 w-1/2" />
+            <Skeleton className="h-8 w-full" />
+          </div>
         </div>
       ))}
     </div>
@@ -48,34 +61,19 @@ function IdentityBadge({ kind }: { kind: string }) {
       : kind === "duplicate"
         ? "discover.duplicate"
         : "discover.new";
-  return <Badge variant={IDENTITY_VARIANT[kind] ?? "neutral"}>{t(key)}</Badge>;
+  return (
+    <Badge variant={IDENTITY_VARIANT[kind] ?? "neutral"} className="shadow-sm">
+      {t(key)}
+    </Badge>
+  );
 }
 
-function ExternalHitRow({ hit }: { hit: import("@/api").ExternalHit }) {
+function ExternalHitCard({ hit }: { hit: ExternalHit }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const toast = useToast();
   const importProvider = useImportProvider();
   const [detailOpen, setDetailOpen] = useState(false);
-
-  const title =
-    hit.identity.kind === "in_library" && hit.identity.media_id ? (
-      <Link
-        to={`/library/${hit.identity.media_id}`}
-        className="flex items-center gap-1 text-text-primary hover:text-accent"
-      >
-        <span className="truncate">{hit.title}</span>
-        <ArrowUpRight size={14} aria-hidden="true" />
-      </Link>
-    ) : (
-      <button
-        type="button"
-        onClick={() => setDetailOpen(true)}
-        className="truncate text-start text-text-primary transition-colors duration-150 ease-out hover:text-accent"
-      >
-        {hit.title}
-      </button>
-    );
 
   const alreadyAdded = hit.identity.kind === "in_library";
   const onImport = () => {
@@ -97,39 +95,80 @@ function ExternalHitRow({ hit }: { hit: import("@/api").ExternalHit }) {
     );
   };
 
+  const title =
+    alreadyAdded && hit.identity.media_id ? (
+      <Link
+        to={`/library/${hit.identity.media_id}`}
+        className="flex items-start gap-1.5 text-text-primary transition-colors duration-150 ease-out hover:text-accent"
+      >
+        <span className="line-clamp-2">{hit.title}</span>
+        <ArrowUpRight size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+      </Link>
+    ) : (
+      <button
+        type="button"
+        onClick={() => setDetailOpen(true)}
+        className="group/title flex w-full items-start gap-1.5 text-start text-text-primary transition-colors duration-150 ease-out hover:text-accent"
+      >
+        <span className="line-clamp-2">{hit.title}</span>
+        <ArrowUpRight
+          size={14}
+          aria-hidden="true"
+          className="mt-0.5 shrink-0 text-text-tertiary transition-colors group-hover:text-accent group-hover/title:text-accent"
+        />
+      </button>
+    );
+
   return (
-    <div className="flex items-center gap-3 rounded-md border border-transparent px-3 py-2 transition-colors duration-150 ease-out hover:border-border-subtle hover:bg-bg-hover">
-      <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-bg-hover">
+    <article className="group flex h-full flex-col overflow-hidden rounded-lg border border-border-subtle bg-bg-surface shadow-sm transition-[border-color,box-shadow,translate] duration-150 ease-out hover:-translate-y-0.5 hover:border-accent/60 hover:shadow-md">
+      <div className="relative aspect-[2/3] w-full overflow-hidden bg-bg-hover">
         {hit.cover_url ? (
           <img
             src={hit.cover_url}
             alt=""
             loading="lazy"
-            className="cover-art size-full object-cover"
+            className="cover-art size-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
           />
         ) : (
-          <Search size={18} aria-hidden="true" className="text-text-tertiary" />
+          <div className="flex size-full items-center justify-center bg-bg-hover text-text-tertiary">
+            <Search size={30} aria-hidden="true" />
+          </div>
         )}
+        <span className="absolute start-2 top-2">
+          <IdentityBadge kind={hit.identity.kind} />
+        </span>
       </div>
-      {title}
-      <Badge variant="neutral" className="hidden sm:inline-flex">
-        {t(`contentType.${hit.content_type}`)}
-      </Badge>
-      {hit.release_year ? (
-        <span className="shrink-0 text-xs tabular-nums text-text-tertiary">{hit.release_year}</span>
-      ) : null}
-      <IdentityBadge kind={hit.identity.kind} />
-      {!alreadyAdded ? (
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={onImport}
-          disabled={importProvider.isPending}
-          className="ms-auto shrink-0"
-        >
-          {importProvider.isPending ? t("discover.importing") : t("discover.import")}
-        </Button>
-      ) : null}
+      <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
+        <h3 className="min-w-0 text-sm font-semibold leading-snug">{title}</h3>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-text-secondary">
+          <Badge variant="neutral">{t(`contentType.${hit.content_type}`)}</Badge>
+          {hit.release_year ? (
+            <span className="shrink-0 font-medium tabular-nums text-text-secondary">
+              {hit.release_year}
+            </span>
+          ) : null}
+        </div>
+        {hit.synopsis ? (
+          <p className="line-clamp-3 text-xs leading-relaxed text-text-secondary">{hit.synopsis}</p>
+        ) : null}
+        <div className="mt-auto pt-1">
+          {!alreadyAdded ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={onImport}
+              disabled={importProvider.isPending}
+              className="w-full"
+            >
+              {importProvider.isPending ? t("discover.importing") : t("discover.import")}
+            </Button>
+          ) : (
+            <span className="flex justify-end text-accent" aria-hidden="true">
+              <CheckCircle2 size={16} />
+            </span>
+          )}
+        </div>
+      </div>
       {detailOpen ? (
         <ExternalHitDetailDialog
           hit={hit}
@@ -139,7 +178,7 @@ function ExternalHitRow({ hit }: { hit: import("@/api").ExternalHit }) {
           importing={importProvider.isPending}
         />
       ) : null}
-    </div>
+    </article>
   );
 }
 
@@ -165,51 +204,58 @@ export function DiscoverPage() {
 
   return (
     <section aria-label={t("nav.discover")} className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 px-gutter py-4">
+      <div className="shrink-0 border-b border-border-subtle bg-bg-surface/70 px-gutter py-4">
         <form
           role="search"
           onSubmit={submit}
-          className="flex items-end gap-3"
           aria-label={t("discover.inputLabel")}
+          className="mx-auto flex w-full max-w-5xl flex-col gap-2"
         >
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <label htmlFor="discover-query" className="text-sm font-medium text-text-secondary">
-              {t("discover.inputLabel")}
-            </label>
-            <input
-              id="discover-query"
-              type="search"
-              name="q"
-              key={trimmed}
-              defaultValue={trimmed}
-              placeholder={t("discover.placeholder")}
-              className="h-[var(--control-height)] w-full rounded-sm border bg-bg-base px-3 text-base text-text-primary placeholder:text-text-tertiary transition-colors duration-150 ease-out hover:border-accent focus-visible:outline-none"
-            />
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative min-w-0 flex-1">
+              <Search
+                size={18}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 start-3 my-auto text-text-tertiary"
+              />
+              <input
+                id="discover-query"
+                type="search"
+                name="q"
+                key={trimmed}
+                defaultValue={trimmed}
+                placeholder={t("discover.placeholder")}
+                aria-label={t("discover.inputLabel")}
+                className="h-11 w-full rounded-lg border border-border-subtle bg-bg-surface ps-10 pe-3 text-base text-text-primary shadow-sm placeholder:text-text-tertiary transition-[border-color,box-shadow] duration-150 ease-out hover:border-border-strong focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
+              />
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <select
+                id="discover-type"
+                aria-label={t("discover.typeLabel")}
+                value={contentType ?? ""}
+                onChange={(event) => show(trimmed, event.target.value || null)}
+                className="h-11 min-w-[9rem] rounded-lg border border-border-subtle bg-bg-surface px-3 text-sm font-medium text-text-primary shadow-sm transition-[border-color,box-shadow] duration-150 ease-out hover:border-border-strong focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
+              >
+                <option value="">{t("discover.allTypes")}</option>
+                {CONTENT_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {t(`contentType.${type}`)}
+                  </option>
+                ))}
+              </select>
+              <Button
+                type="submit"
+                size="md"
+                className="h-11 shrink-0 px-5 font-semibold shadow-sm"
+              >
+                <Search size={16} aria-hidden="true" />
+                {t("discover.searchButton")}
+              </Button>
+            </div>
           </div>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="discover-type" className="text-sm font-medium text-text-secondary">
-              {t("discover.allTypes")}
-            </label>
-            <select
-              id="discover-type"
-              value={contentType ?? ""}
-              onChange={(event) => show(trimmed, event.target.value || null)}
-              className="h-[var(--control-height)] rounded-sm border bg-bg-base px-3 text-base text-text-primary transition-colors duration-150 ease-out hover:border-accent focus-visible:outline-none"
-            >
-              <option value="">{t("discover.allTypes")}</option>
-              {CONTENT_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {t(`contentType.${type}`)}
-                </option>
-              ))}
-            </select>
-          </div>
-          <Button type="submit" size="md" className="shrink-0">
-            <Search size={16} aria-hidden="true" />
-            {t("discover.searchButton")}
-          </Button>
+          <p className="text-xs font-medium text-text-secondary">{t("discover.inputHint")}</p>
         </form>
-        <p className="mt-2 text-xs text-text-tertiary">{t("discover.inputHint")}</p>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-gutter py-5">
@@ -221,7 +267,19 @@ export function DiscoverPage() {
           />
         ) : null}
 
-        {trimmed !== "" && isLoading ? <DiscoverSkeleton /> : null}
+        {trimmed !== "" && isLoading ? (
+          <div className="mx-auto w-full max-w-6xl space-y-4">
+            <p
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-2 text-sm font-medium text-text-secondary"
+            >
+              <LoaderCircle size={16} aria-hidden="true" className="animate-spin text-accent" />
+              {t("discover.searching")}
+            </p>
+            <DiscoverSkeleton />
+          </div>
+        ) : null}
 
         {trimmed !== "" && isError ? (
           <EmptyState
@@ -237,20 +295,25 @@ export function DiscoverPage() {
         ) : null}
 
         {trimmed !== "" && data ? (
-          <div className="space-y-6">
-            <div className="shrink-0 text-sm text-text-secondary">
+          <div className="mx-auto w-full max-w-6xl space-y-8">
+            <p className="text-sm font-medium text-text-secondary">
               {t("discover.resultsCount", {
                 count: data.local.length + data.groups.reduce((n, g) => n + g.hits.length, 0),
                 query: trimmed,
               })}
-            </div>
+            </p>
 
             {data.local.length > 0 ? (
               <section aria-label={t("discover.localSection")}>
-                <h2 className="mb-2 text-sm font-semibold text-text-primary">
-                  {t("discover.localSection")}
-                </h2>
-                <div className="space-y-2">
+                <div className="mb-3 flex items-center gap-2">
+                  <h2 className="text-base font-semibold text-text-primary">
+                    {t("discover.localSection")}
+                  </h2>
+                  <span className="rounded-full bg-bg-hover px-2 py-0.5 text-xs font-semibold tabular-nums text-text-secondary">
+                    {data.local.length}
+                  </span>
+                </div>
+                <div className="space-y-2 overflow-hidden rounded-lg border border-border-subtle bg-bg-surface p-2 shadow-sm">
                   {data.local.map((item) => (
                     <MediaRow key={item.id} item={item} />
                   ))}
@@ -260,15 +323,15 @@ export function DiscoverPage() {
 
             {data.groups.map((group) => (
               <section key={group.provider} aria-label={group.name}>
-                <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-text-primary">
-                  {group.name}
-                  <span className="text-xs font-normal text-text-tertiary">
+                <div className="mb-3 flex items-center gap-2">
+                  <h2 className="text-base font-semibold text-text-primary">{group.name}</h2>
+                  <span className="rounded-full bg-bg-hover px-2 py-0.5 text-xs font-semibold tabular-nums text-text-secondary">
                     {group.hits.length}
                   </span>
-                </h2>
-                <div className="space-y-1">
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                   {group.hits.map((hit) => (
-                    <ExternalHitRow key={`${hit.provider}-${hit.provider_id}`} hit={hit} />
+                    <ExternalHitCard key={`${hit.provider}-${hit.provider_id}`} hit={hit} />
                   ))}
                 </div>
               </section>
@@ -291,15 +354,27 @@ export function DiscoverPage() {
             ) : null}
 
             {data.failures.length > 0 ? (
-              <div className="border-t border-border-subtle pt-3">
-                <ul className="space-y-1 text-xs text-text-tertiary">
+              <section
+                aria-label={t("discover.failuresTitle")}
+                className="rounded-lg border border-warn/40 bg-warn/10 p-4"
+              >
+                <h2 className="flex items-center gap-2 text-sm font-semibold text-text-primary">
+                  <AlertTriangle size={15} aria-hidden="true" className="text-warn" />
+                  {t("discover.failuresTitle")}
+                </h2>
+                <ul className="mt-2 space-y-1.5 text-sm text-text-secondary">
                   {data.failures.map((failure) => (
-                    <li key={failure.provider}>
-                      {t("discover.providerError", { provider: failure.provider })}
+                    <li key={failure.provider} className="flex flex-wrap items-baseline gap-x-2">
+                      <span className="font-medium text-text-primary">
+                        {t("discover.providerError", { provider: failure.provider })}
+                      </span>
+                      {failure.message ? (
+                        <span className="text-xs text-text-secondary">{failure.message}</span>
+                      ) : null}
                     </li>
                   ))}
                 </ul>
-              </div>
+              </section>
             ) : null}
           </div>
         ) : null}

@@ -50,7 +50,7 @@ function HistoryBody({ history }: { history: History }) {
               className="group flex h-full flex-1 items-end"
             >
               <span
-                className="w-full rounded-t-[0.2rem] bg-text-secondary group-hover:bg-accent"
+                className="w-full rounded-t-[0.2rem] bg-accent group-hover:bg-accent-hover"
                 style={{
                   height: day.seconds > 0 ? `${Math.max(3, (day.seconds / longest) * 100)}%` : 0,
                 }}
@@ -126,7 +126,7 @@ export function ReadingLogStats() {
   const { data } = useReadingHistory(null);
   if (!data?.session_count) return null;
   return (
-    <div className="mt-4 rounded-md border border-border-subtle bg-bg-surface p-5">
+    <div className="mt-4 rounded-lg border border-border-subtle bg-bg-raised p-5 shadow-sm">
       <HistoryBody history={data} />
     </div>
   );

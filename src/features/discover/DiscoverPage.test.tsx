@@ -130,6 +130,21 @@ describe("DiscoverPage", () => {
     });
   });
 
+  it("shows a searching status while provider results are pending", async () => {
+    vi.mocked(invoke).mockImplementation((cmd: string) => {
+      if (cmd === "providers_list") return Promise.resolve(PROVIDERS);
+      if (cmd === "search_external") return new Promise(() => {});
+      return Promise.resolve(null);
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(screen.getByRole("searchbox", { name: "Search providers" }), "attack");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(await screen.findByText("Searching your providers…")).toBeInTheDocument();
+  });
+
   it("submits a query to search_external and groups hits by provider", async () => {
     mockCommands({ search_external: VIEW });
     const user = userEvent.setup();
@@ -205,7 +220,7 @@ describe("DiscoverPage", () => {
     renderPage();
 
     // Podcast is the type no fixture provider serves (MISSION-145).
-    await user.selectOptions(screen.getByRole("combobox", { name: "All types" }), "podcast");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Type" }), "podcast");
     await user.type(screen.getByRole("searchbox", { name: "Search providers" }), "stuff");
     await user.click(screen.getByRole("button", { name: "Search" }));
 

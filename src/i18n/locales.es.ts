@@ -76,6 +76,8 @@ export const es = {
     focused: "Título seleccionado",
   },
   stats: {
+    title: "Tu biblioteca de un vistazo",
+    subtitle: "Lo que sigues y cuánto has visto y leído.",
     total: "Títulos seguidos",
     completed: "Completados",
     completionRate: "Tasa de finalización",
@@ -1097,6 +1099,9 @@ export const es = {
     inputHint: "Encuentra títulos en AniList, TMDB, MangaDex, OpenLibrary, Jikan y Google Books.",
     searchButton: "Buscar",
     allTypes: "Todos los tipos",
+    typeLabel: "Tipo",
+    searching: "Buscando en tus proveedores…",
+    failuresTitle: "Algunos proveedores no respondieron",
     initialTitle: "Busca en tus proveedores",
     initialHint: "Busca un título entre tus proveedores y añádelo a tu biblioteca desde aquí.",
     resultsCount_one: "{{count}} resultado para «{{query}}»",

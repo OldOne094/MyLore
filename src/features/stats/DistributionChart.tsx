@@ -19,19 +19,19 @@ export function DistributionChart({
   const visible = rows.filter((row) => row.count > 0);
   const max = Math.max(1, ...visible.map((row) => row.count));
   return (
-    <section className="rounded-md border border-border-subtle bg-bg-surface p-4">
+    <section className="rounded-lg border border-border-subtle bg-bg-raised p-4 shadow-sm">
       <h2 className="text-sm font-semibold text-text-primary">{title}</h2>
       {visible.length === 0 ? (
-        <p className="mt-2 text-sm text-text-tertiary">{emptyLabel}</p>
+        <p className="mt-2 text-sm text-text-secondary">{emptyLabel}</p>
       ) : (
-        <ul className="mt-3 flex flex-col gap-2">
+        <ul className="mt-3 flex flex-col gap-2.5">
           {visible.map((row) => (
-            <li key={row.key} className="flex items-center gap-2">
-              <span className="w-24 shrink-0 truncate text-xs text-text-secondary">
+            <li key={row.key} className="flex items-center gap-2.5">
+              <span className="w-24 shrink-0 truncate text-xs font-medium text-text-secondary">
                 {format(row.key)}
               </span>
               <div
-                className="h-2 flex-1 overflow-hidden rounded-full bg-accent/20"
+                className="h-2.5 flex-1 overflow-hidden rounded-full bg-bg-hover"
                 aria-hidden="true"
               >
                 <div
@@ -39,7 +39,7 @@ export function DistributionChart({
                   style={{ width: `${(row.count / max) * 100}%` }}
                 />
               </div>
-              <span className="w-8 shrink-0 text-end text-xs tabular-nums text-text-tertiary">
+              <span className="w-8 shrink-0 text-end text-xs font-semibold tabular-nums text-text-primary">
                 {row.count}
               </span>
             </li>

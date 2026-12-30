@@ -147,7 +147,12 @@ impl StatsService {
         for row in tracked {
             let content_type = ContentType::from_str(&row.content_type)?;
             let core_status = CoreStatus::from_str(&row.core_status)?;
-            let progress = progress_by_media.get(&row.media_id).copied();
+            let progress = aggregate_for(
+                &row,
+                content_type,
+                core_status,
+                progress_by_media.get(&row.media_id).copied(),
+            );
             media_rows.push(MediaStatsRow {
                 media_id: MediaId::new(&row.media_id)?,
                 content_type,
@@ -155,7 +160,7 @@ impl StatsService {
                 rating: row.rating.and_then(|r| Rating::new(r).ok()),
                 favorite: row.favorite,
                 release_year: row.release_year.and_then(|y| u16::try_from(y).ok()),
-                progress: aggregate_for(content_type, progress),
+                progress,
             });
         }
 
@@ -163,9 +168,15 @@ impl StatsService {
     }
 }
 
-/// Fold a batched progress row into the domain aggregate (weights match the
-/// progress engine; only consumed minutes are reported).
-fn aggregate_for(content_type: ContentType, row: Option<&ProgressStatsRow>) -> ProgressAggregate {
+/// Fold a tracked media row plus its batched progress row into the domain
+/// aggregate (weights match the progress engine; consumed minutes fall back to
+/// the media-level runtime / episode length when nodes carry no durations).
+fn aggregate_for(
+    tracked: &tracking::TrackedMediaRow,
+    content_type: ContentType,
+    core_status: CoreStatus,
+    row: Option<&ProgressStatsRow>,
+) -> ProgressAggregate {
     let template = ProgressTemplate::for_content_type(content_type);
     let (total, completed, minutes) = match row {
         Some(row) => (
@@ -175,13 +186,70 @@ fn aggregate_for(content_type: ContentType, row: Option<&ProgressStatsRow>) -> P
         ),
         None => (0, 0, 0),
     };
+    let completed_minutes = if minutes > 0 {
+        Some(minutes)
+    } else {
+        fallback_watch_minutes(
+            content_type,
+            core_status,
+            tracked.duration_min,
+            tracked.ep_count,
+            tracked.current_position,
+            completed,
+            total,
+        )
+    };
     ProgressAggregate {
         template,
         total_units: total,
         completed_units: completed,
         percent: (total > 0).then(|| (completed.saturating_mul(100) / total) as u8),
         total_minutes: None,
-        completed_minutes: (minutes > 0).then_some(minutes),
+        completed_minutes,
+    }
+}
+
+/// Watch time that lives on the media row (`duration_min`) rather than on
+/// per-node durations: a film's runtime, or a series' episode length multiplied
+/// by the episodes consumed (node progress, plain episode position, or — for a
+/// completed series without a tree — its episode count). Returns `None` when
+/// the media has no runtime or nothing was consumed yet (MISSION-183).
+fn fallback_watch_minutes(
+    content_type: ContentType,
+    status: CoreStatus,
+    duration_min: Option<i64>,
+    ep_count: Option<i64>,
+    current_position: Option<i64>,
+    completed_units: u64,
+    total_units: u64,
+) -> Option<u64> {
+    let per_unit = duration_min
+        .and_then(|minutes| u64::try_from(minutes).ok())
+        .filter(|&minutes| minutes > 0)?;
+    match content_type {
+        ContentType::Movie => {
+            let watched = status == CoreStatus::Completed
+                || completed_units > 0
+                || current_position.is_some_and(|position| position > 0);
+            watched.then_some(per_unit)
+        }
+        ContentType::Anime | ContentType::Tv | ContentType::Podcast => {
+            let mut episodes = completed_units;
+            if episodes == 0 {
+                if let Some(position) = current_position.filter(|&position| position > 0) {
+                    episodes = position as u64;
+                }
+            }
+            if episodes == 0 && status == CoreStatus::Completed {
+                episodes = if total_units > 0 {
+                    total_units
+                } else {
+                    ep_count.unwrap_or(0).max(0) as u64
+                };
+            }
+            (episodes > 0).then_some(episodes.saturating_mul(per_unit))
+        }
+        _ => None,
     }
 }
 
@@ -425,6 +493,129 @@ mod tests {
         assert_eq!(view.consumed_hours, 0.0);
         assert!(view.status_counts.iter().all(|s| s.count == 0));
         assert!(view.year_counts.is_empty());
+        pool.close().await;
+        cleanup_files(&path);
+    }
+
+    async fn seed_watch_media(
+        pool: &sqlx::SqlitePool,
+        id: &str,
+        content_type: &str,
+        duration_min: i64,
+        ep_count: Option<i64>,
+    ) {
+        media::create(
+            pool,
+            &media::MediaRecord {
+                id: id.to_string(),
+                content_type: content_type.into(),
+                format: None,
+                title_main: format!("Title {id}"),
+                title_original: None,
+                synopsis: None,
+                pub_status: "unknown".into(),
+                start_date: None,
+                end_date: None,
+                release_year: None,
+                language: None,
+                country: None,
+                content_rating: None,
+                pages: None,
+                duration_min: Some(duration_min),
+                ep_count,
+                ch_count: None,
+                cover_asset_id: None,
+                banner_asset_id: None,
+                provider: None,
+                provider_url: None,
+                metadata_refreshed_at: None,
+                created_at: "2026-01-01".into(),
+                updated_at: "2026-01-01".into(),
+                alt_titles: Vec::new(),
+                people: Vec::new(),
+                genres: Vec::new(),
+                tags: Vec::new(),
+                external_ids: Vec::new(),
+                relations: Vec::new(),
+            },
+        )
+        .await
+        .expect("seed watch media");
+    }
+
+    async fn track_at(
+        pool: &sqlx::SqlitePool,
+        media_id: &str,
+        status: &str,
+        position: Option<i64>,
+    ) {
+        tracking::upsert_tracking(
+            pool,
+            &tracking::TrackingRecord {
+                media_id: media_id.to_string(),
+                core_status: status.into(),
+                custom_status_id: None,
+                started_at: None,
+                finished_at: None,
+                repeat_count: 0,
+                current_node_id: None,
+                current_position: position,
+                auto_track: 1,
+                updated_at: "2026-01-01".into(),
+            },
+        )
+        .await
+        .expect("track");
+    }
+
+    /// MISSION-183: a film's runtime and a series' episode length live on the
+    /// media row, so a completed film / series and an episode-position series
+    /// without a node tree used to add zero watch time.
+    #[tokio::test]
+    async fn summary_counts_watch_time_from_the_media_runtime_without_nodes() {
+        let (pool, path) = migrated_pool("stats_service_watch_time.db").await;
+        seed_watch_media(&pool, "m-movie", "movie", 103, None).await;
+        seed_watch_media(&pool, "m-tv", "tv", 45, Some(10)).await;
+        seed_watch_media(&pool, "m-airing", "anime", 24, Some(12)).await;
+        track(&pool, "m-movie", "completed").await;
+        track(&pool, "m-tv", "completed").await;
+        track_at(&pool, "m-airing", "in_progress", Some(3)).await;
+
+        let view = StatsService::new(pool.clone())
+            .summary()
+            .await
+            .expect("summary");
+        // 103 (film runtime) + 10 × 45 (completed series) + 3 × 24 (watched).
+        assert_eq!(view.consumed_minutes, 103 + 450 + 72);
+        assert_eq!(view.consumed_hours, (103 + 450 + 72) as f64 / 60.0);
+
+        pool.close().await;
+        cleanup_files(&path);
+    }
+
+    /// Node-level durations still win (no double counting), and an unwatched
+    /// title's runtime counts nothing.
+    #[tokio::test]
+    async fn summary_prefers_node_durations_and_ignores_unwatched_runtime() {
+        let (pool, path) = migrated_pool("stats_service_node_priority.db").await;
+        seed_watch_media(&pool, "m-anime", "anime", 90, Some(13)).await;
+        seed_node(&pool, "e1", "m-anime", "episode", 1, Some(23)).await;
+        seed_node(&pool, "e2", "m-anime", "episode", 2, Some(23)).await;
+        track(&pool, "m-anime", "completed").await;
+        mark(&pool, "e1", "watched").await;
+        mark(&pool, "e2", "watched").await;
+        seed_watch_media(&pool, "m-planned", "movie", 120, None).await;
+        track(&pool, "m-planned", "planned").await;
+
+        let view = StatsService::new(pool.clone())
+            .summary()
+            .await
+            .expect("summary");
+        assert_eq!(
+            view.consumed_minutes, 46,
+            "the per-node durations are used, not 2 × the media fallback"
+        );
+
         pool.close().await;
         cleanup_files(&path);
     }

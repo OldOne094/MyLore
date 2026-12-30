@@ -38,9 +38,9 @@ function ReadingSkeleton() {
 
 function ReadingCard({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-md border border-border-subtle bg-bg-surface p-4">
-      <p className="text-xs font-medium text-text-secondary">{label}</p>
-      <p className="mt-1.5 truncate text-2xl font-semibold leading-none text-text-primary tabular-nums">
+    <div className="rounded-lg border border-border-subtle bg-bg-raised p-4 shadow-sm">
+      <p className="text-xs font-semibold uppercase tracking-wide text-text-secondary">{label}</p>
+      <p className="mt-2 truncate text-2xl font-bold leading-none text-text-primary tabular-nums">
         {value}
       </p>
     </div>
@@ -53,11 +53,11 @@ function MonthBars({ title, values }: { title: string; values: number[] }) {
   return (
     <section
       aria-label={title}
-      className="rounded-md border border-border-subtle bg-bg-surface p-4"
+      className="rounded-lg border border-border-subtle bg-bg-raised p-4 shadow-sm"
     >
       <h2 className="text-sm font-semibold text-text-primary">{title}</h2>
       {values.every((value) => value === 0) ? (
-        <p className="mt-2 text-sm text-text-tertiary">{t("stats.noData")}</p>
+        <p className="mt-2 text-sm text-text-secondary">{t("stats.noData")}</p>
       ) : (
         <div className="mt-4 flex h-40 items-end gap-1">
           {values.map((value, index) => (
@@ -69,12 +69,12 @@ function MonthBars({ title, values }: { title: string; values: number[] }) {
                 <span className="text-[10px] tabular-nums text-text-secondary">{value}</span>
               )}
               <div
-                className="w-full max-w-7 rounded-t-sm bg-accent/40 transition-[height] duration-150 ease-out"
+                className="w-full max-w-7 rounded-t-sm bg-accent transition-[height] duration-150 ease-out"
                 // The two labels take 2.5rem: without that room the tallest bars level out.
                 style={{ height: `calc((100% - 2.5rem) * ${value / max})` }}
                 title={monthName(i18n.language, index, "long")}
               />
-              <span className="text-[10px] text-text-tertiary">
+              <span className="text-[10px] font-medium text-text-secondary">
                 {monthName(i18n.language, index, "short")}
               </span>
             </div>

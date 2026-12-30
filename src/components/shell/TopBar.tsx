@@ -27,7 +27,7 @@ function HeaderSearch({ urlQuery }: { urlQuery: string }) {
   return (
     <form
       role="search"
-      className="flex w-60 min-w-0 items-center gap-2 rounded-full bg-text-primary/10 px-4 py-1.5 transition-colors duration-150 ease-out focus-within:bg-text-primary/12 focus-within:ring-2 focus-within:ring-accent"
+      className="flex h-10 w-60 min-w-[9.5rem] shrink items-center gap-2 rounded-full border border-border-subtle bg-bg-surface px-3.5 shadow-sm transition-[border-color,box-shadow,background-color] duration-150 ease-out focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/30"
       onSubmit={(event) => {
         event.preventDefault();
         const trimmed = draft.trim();
@@ -35,14 +35,14 @@ function HeaderSearch({ urlQuery }: { urlQuery: string }) {
         navigate({ pathname: "/search", search: `?q=${encodeURIComponent(trimmed)}` });
       }}
     >
-      <Search size={15} aria-hidden="true" className="shrink-0 text-text-secondary" />
+      <Search size={16} aria-hidden="true" className="shrink-0 text-text-secondary" />
       <input
         type="search"
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         placeholder={t("search.placeholder")}
         aria-label={t("search.inputLabel")}
-        className="min-w-0 flex-1 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-tertiary"
+        className="min-w-0 flex-1 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-tertiary [&::-webkit-search-cancel-button]:hidden"
       />
     </form>
   );

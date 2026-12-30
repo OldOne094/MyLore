@@ -76,6 +76,8 @@ export const tr = {
     focused: "Seçili başlık",
   },
   stats: {
+    title: "Kitaplığınıza bir bakış",
+    subtitle: "Neyi takip ettiğiniz ve ne kadarını izleyip okuduğunuz.",
     total: "Takip edilen başlıklar",
     completed: "Tamamlanan",
     completionRate: "Tamamlama oranı",
@@ -1089,6 +1091,9 @@ export const tr = {
     inputHint: "AniList, TMDB, MangaDex, OpenLibrary, Jikan ve Google Books'ta başlık bulun.",
     searchButton: "Ara",
     allTypes: "Tüm türler",
+    typeLabel: "Tür",
+    searching: "Sağlayıcılarınızda aranıyor…",
+    failuresTitle: "Bazı sağlayıcılar yanıt vermedi",
     initialTitle: "Sağlayıcılarınızda arama yapın",
     initialHint: "Sağlayıcılarınızda bir başlık arayın, sonra buradan kütüphanenize ekleyin.",
     resultsCount_one: "“{{query}}” için {{count}} sonuç",

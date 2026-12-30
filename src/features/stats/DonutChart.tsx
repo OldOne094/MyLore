@@ -47,7 +47,7 @@ export function DonutChart({
       <ul className="mt-2 flex flex-col gap-1">
         {visible.map((row, index) => (
           <li key={row.key} className="flex items-center justify-between gap-2">
-            <span className="flex min-w-0 items-center gap-2 text-xs text-text-secondary">
+            <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-text-secondary">
               <span
                 aria-hidden="true"
                 className="size-2.5 shrink-0 rounded-full"
@@ -55,7 +55,9 @@ export function DonutChart({
               />
               <span className="truncate">{row.label}</span>
             </span>
-            <span className="shrink-0 text-xs tabular-nums text-text-tertiary">{row.count}</span>
+            <span className="shrink-0 text-xs font-semibold tabular-nums text-text-primary">
+              {row.count}
+            </span>
           </li>
         ))}
       </ul>
